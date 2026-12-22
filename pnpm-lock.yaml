@@ -14,8 +14,8 @@ overrides:
   flatted: 3.4.2
   path-to-regexp@>=8.0.0: '>=8.4.0 <9'
   yaml: 2.8.3
-  '@hono/node-server': '>=1.19.18 <2'
-  hono: '>=4.13.26 <5'
+  '@hono/node-server': '>=1.19.20 <2'
+  hono: '>=4.13.28 <5'
   fast-uri@<3.1.9: '>=3.1.9 <4'
   browserslist@<4.28.7: '>=4.28.7'
   ip-address@>=10.0.0 <10.7.4: 10.7.4
@@ -28,7 +28,7 @@ overrides:
   sharp@<0.35.5: '>=0.35.5 <0.36'
   form-data@<4.0.6: '>=4.0.6'
   vite@<6.4.2: '>=8.3.7 <9'
-  ws@>=8.0.0 <8.23.0: 8.23.0
+  ws@>=8.0.0 <8.23.4: 8.23.4
   js-yaml@>=4.0.0 <4.3.2: '>=4.3.2 <5'
   js-yaml@>=3.0.0 <3.15.2: '>=3.15.2 <4'
   nanoid@<3.3.17: '>=3.3.17 <4'
@@ -126,7 +126,7 @@ importers:
   apps/api:
     dependencies:
       '@hono/node-server':
-        specifier: '>=1.19.18 <2'
+        specifier: '>=1.19.20 <2'
         version: 1.19.20(hono@4.13.28)
       '@peac/crypto':
         specifier: workspace:*
@@ -153,7 +153,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/schema
       hono:
-        specifier: '>=4.13.26 <5'
+        specifier: '>=4.13.28 <5'
         version: 4.13.28
       zod:
         specifier: ^4.6.6
@@ -187,7 +187,7 @@ importers:
   apps/sandbox-issuer:
     dependencies:
       '@hono/node-server':
-        specifier: '>=1.19.18 <2'
+        specifier: '>=1.19.20 <2'
         version: 1.19.20(hono@4.13.28)
       '@peac/crypto':
         specifier: workspace:*
@@ -202,7 +202,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/schema
       hono:
-        specifier: '>=4.13.26 <5'
+        specifier: '>=4.13.28 <5'
         version: 4.13.28
       zod:
         specifier: ^4.6.6
@@ -2291,7 +2291,7 @@ importers:
   packages/server:
     dependencies:
       '@hono/node-server':
-        specifier: '>=1.19.18 <2'
+        specifier: '>=1.19.20 <2'
         version: 1.19.20(hono@4.13.28)
       '@peac/protocol':
         specifier: workspace:*
@@ -2300,7 +2300,7 @@ importers:
         specifier: workspace:*
         version: link:../schema
       hono:
-        specifier: '>=4.13.26 <5'
+        specifier: '>=4.13.28 <5'
         version: 4.13.28
     devDependencies:
       '@types/node':
@@ -3687,7 +3687,7 @@ packages:
     resolution: {integrity: sha512-b9Pd/OQ0/jmr0G1ai8plJ2DIYopm+7sKq6c5SVw7prr70dTObLso9lPIstkZuz3FXT4U4bD82bYY6/pwfIUsng==}
     engines: {node: '>=18.14.1'}
     peerDependencies:
-      hono: '>=4.13.26 <5'
+      hono: '>=4.13.28 <5'
     dependencies:
       hono: 4.13.28
     dev: false
@@ -7319,12 +7319,12 @@ packages:
   /isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  /isows@1.0.7(ws@8.23.0):
+  /isows@1.0.7(ws@8.23.4):
     resolution: {integrity: sha512-I1fSfDCZL5P0v33sVqeTDSpcstAg/N+wF5HS033mogOVIp4B+oHC7oOCsA3axAbBSGTJ8QubbNmnIRN/h8U7hg==}
     peerDependencies:
-      ws: 8.23.0
+      ws: 8.23.4
     dependencies:
-      ws: 8.23.0
+      ws: 8.23.4
     dev: false
 
   /istanbul-lib-coverage@3.2.2:
@@ -8252,7 +8252,7 @@ packages:
       stoppable: 1.1.0
       undici: 6.29.1
       workerd: 1.20250718.0
-      ws: 8.23.0
+      ws: 8.23.4
       youch: 3.3.4
       zod: 4.6.7
     transitivePeerDependencies:
@@ -9979,10 +9979,10 @@ packages:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.3(typescript@5.9.3)
-      isows: 1.0.7(ws@8.23.0)
+      isows: 1.0.7(ws@8.23.4)
       ox: 0.12.1(typescript@5.9.3)
       typescript: 5.9.3
-      ws: 8.23.0
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -10232,8 +10232,8 @@ packages:
       signal-exit: 4.1.0
     dev: true
 
-  /ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  /ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
