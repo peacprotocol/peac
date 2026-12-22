@@ -1,22 +1,5 @@
 {
   "$schema": "./audit-allowlist.schema.json",
   "description": "Time-bounded audit advisory allowlist. Expired entries are treated as active (blocking) again.",
-  "allowlist": [
-    {
-      "advisory_id": "GHSA-2g4f-4pwh-qvx6",
-      "package": "ajv",
-      "reason": "ajv $data ReDoS (MODERATE) -- transitive via eslint@10.0.1 -> ajv@6.12.6. Direct ajv dependency remains 8.18.0 (patched). Remaining path is eslint's internal ajv v6.",
-      "why_not_exploitable": "ajv v6 is used internally by eslint for config schema validation. No user-supplied data reaches ajv's $data code path in our usage. Dev-only linting tool.",
-      "where_used": "Root devDependency chain: eslint@10.0.1 -> ajv@6.12.6; typescript-eslint@8.56.0 -> eslint -> ajv@6.12.6",
-      "expires_at": "2026-11-20",
-      "remediation": "eslint@10.1.0+ pins ajv ^6.14.0 (patched); current pinned eslint is 10.0.1 (latest published: 10.9.0). Not bumped in this pass: eslint's own versioning policy allows a minor release to report additional lint errors, so the bump needs a full monorepo lint pass and is tracked as separate dev-tooling debt, not bundled with this allowlist renewal.",
-      "issue_url": "https://github.com/advisories/GHSA-2g4f-4pwh-qvx6",
-      "scope": "dev",
-      "dependency_chain": ["eslint@10.0.1", "ajv@6.12.6"],
-      "verified_by": "pnpm audit --prod shows no MODERATE for ajv; pnpm why ajv -r confirms direct ajv@8.18.0 (patched) and the sole remaining vulnerable path is eslint@10.0.1's internal ajv@6.12.6",
-      "owner": "jithinraj",
-      "added_at": "2026-02-19",
-      "reviewed_at": "2026-08-23"
-    }
-  ]
+  "allowlist": []
 }
