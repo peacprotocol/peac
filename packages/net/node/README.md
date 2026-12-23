@@ -230,14 +230,16 @@ Even if you allow a port via `allowPorts`, certain ports are ALWAYS blocked by d
 - **Container/orchestration:** Docker (2375/2376), etcd (2379/2380), Kubernetes API (6443)
 - **Service mesh:** Envoy (15000), Istio (15001)
 
+The ports on the WHATWG Fetch [bad-port list](https://fetch.spec.whatwg.org/#port-blocking) are refused in the same way: a URL whose port is on that list is refused before any name lookup, on the first request and on every redirect hop, even when `allowPorts` lists the port. This is the list that browsers, other Fetch Standard runtimes, `@peac/protocol` and `@peac/jwks-cache` refuse. The dangerous-port acknowledgement lifts both checks. It does not change what the HTTP client accepts: the built-in client (undici) refuses the ports on the bad-port list itself, so a request to one of them still fails.
+
 To connect to these dangerous ports, you MUST provide explicit acknowledgment:
 
 ```typescript
 import { safeFetch, ALLOW_DANGEROUS_PORTS_ACK } from '@peac/net';
 
-const result = await safeFetch('https://internal.example.com:22/api', {
+const result = await safeFetch('https://internal.example.com:6443/api', {
   ssrfPolicy: {
-    allowPorts: [22],
+    allowPorts: [6443],
   },
   allowDangerousPorts: true,
   ack_allow_dangerous_ports: ALLOW_DANGEROUS_PORTS_ACK,
@@ -259,6 +261,7 @@ This setting is non-configurable by design. If you need to allow specific PSL do
 ### What You Still Need
 
 - **TLS Certificate Validation**: Handled by the runtime's fetch implementation
+- **Operator NAT64 prefixes**: an address under the well-known NAT64 prefix `64:ff9b::/96` is judged by the IPv4 address it embeds, but an address under a network-specific NAT64 prefix that your network configures is treated as a global IPv6 address, even when it embeds a private IPv4 address. Block such prefixes with your egress controls.
 - **Response Size Limits**: Implement `maxResponseBytes` option or application-layer limits
 - **Rate Limiting**: Implement in your application layer
 
@@ -613,7 +616,7 @@ Request URL
     v
 +-------------------+
 | Layer 2: Net      |  <-- @peac/net (runtime)
-| - Dangerous ports |      Blocks: ports in DANGEROUS_PORTS set
+| - Dangerous ports |      Blocks: ports in DANGEROUS_PORTS and the WHATWG Fetch bad-port list
 | - DNS resolution  |      Error: E_NET_SSRF_DANGEROUS_PORT
 | - IP validation   |
 | - Redirect policy |
@@ -673,7 +676,8 @@ Both layers are applied to **every hop** in a redirect chain:
 // Even though the initial request passes, the redirect target
 // is validated through both layers again:
 // - Schema: port 22 must be in allowPorts
-// - Net: port 22 requires DANGEROUS_PORTS acknowledgment
+// - Net: port 22 requires DANGEROUS_PORTS acknowledgment (as does a
+//   port on the WHATWG Fetch bad-port list)
 ```
 
 ## API Reference

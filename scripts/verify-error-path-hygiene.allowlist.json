@@ -76,17 +76,7 @@
     {
       "rule": "emptyCatch",
       "path": "packages/net/node/src/impl.ts",
-      "lineHint": 406,
-      "symbolHint": "cidrOverlapsDangerousRanges",
-      "reason": "filter-skip parse failure for sampled IP test points inside CIDR overlap probe",
-      "category": "cleanup-only",
-      "reviewAfter": "0.14.0",
-      "scoped": true
-    },
-    {
-      "rule": "emptyCatch",
-      "path": "packages/net/node/src/impl.ts",
-      "lineHint": 1375,
+      "lineHint": 1367,
       "symbolHint": "emitAuditEvent",
       "reason": "audit hooks MUST NOT throw per documented contract; failures are silently dropped",
       "category": "telemetry-only",
@@ -96,7 +86,7 @@
     {
       "rule": "emptyCatch",
       "path": "packages/net/node/src/impl.ts",
-      "lineHint": 1450,
+      "lineHint": 1442,
       "symbolHint": "emitAuditEvent",
       "reason": "second-line audit-hook-error guard; primary guard prevents re-entry",
       "category": "telemetry-only",
@@ -106,7 +96,7 @@
     {
       "rule": "emptyCatch",
       "path": "packages/net/node/src/index.ts",
-      "lineHint": 995,
+      "lineHint": 997,
       "symbolHint": "resolveAll",
       "reason": "DNS A-record family-fallback; ipv6 lookup continues independently",
       "category": "cleanup-only",
@@ -116,7 +106,7 @@
     {
       "rule": "emptyCatch",
       "path": "packages/net/node/src/index.ts",
-      "lineHint": 1003,
+      "lineHint": 1005,
       "symbolHint": "resolveAll",
       "reason": "DNS AAAA-record family-fallback; result aggregation handles either family present",
       "category": "cleanup-only",

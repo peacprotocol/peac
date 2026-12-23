@@ -21,6 +21,7 @@ import * as dns from 'dns/promises';
 import { Agent, fetch as undiciFetch, type Dispatcher } from 'undici';
 // Local SSRF types (not from @peac/schema to keep package self-contained)
 import { validateUrlForSSRF, type SSRFPolicy, DEFAULT_SSRF_POLICY } from './ssrf.js';
+import { FETCH_BAD_PORTS } from './bad-ports.js';
 
 // Import finalizeEvidence from internal module (not exported from main entry)
 import { finalizeEvidence } from './internal.js';
@@ -723,7 +724,8 @@ export interface SafeFetchOptions extends Omit<RequestInit, 'signal'> {
    * Allow connections to dangerous ports (admin, databases, service mesh).
    *
    * By default, we BLOCK connections to ports in DANGEROUS_PORTS set
-   * (SSH, databases, container orchestration, etc.) even on public IPs.
+   * (SSH, databases, container orchestration, etc.) and to the WHATWG Fetch
+   * bad ports, even on public IPs and even when allowPorts lists the port.
    * This prevents SSRF attacks targeting internal services on non-standard ports.
    *
    * SECURITY WARNING: This weakens SSRF protection. Only use if:
@@ -1338,8 +1340,9 @@ export async function safeFetchRaw(
       ? 443
       : 80;
 
-  // Check if port is in dangerous ports list
-  if (DANGEROUS_PORTS.has(effectivePort)) {
+  // Check if port is in dangerous ports list or on the WHATWG Fetch bad-port
+  // list; both are refused before any name lookup unless acknowledged
+  if (DANGEROUS_PORTS.has(effectivePort) || FETCH_BAD_PORTS.has(effectivePort)) {
     const allowDangerous = options?.allowDangerousPorts ?? false;
     if (allowDangerous && options?.ack_allow_dangerous_ports !== ALLOW_DANGEROUS_PORTS_ACK) {
       return {

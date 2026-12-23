@@ -139,6 +139,47 @@ const IPV6_GLOBAL_UNICAST: [ipaddr.IPv6, number] = [ipaddr.IPv6.parse('2000::'),
  */
 const NAT64_WELL_KNOWN: [ipaddr.IPv6, number] = [ipaddr.IPv6.parse('64:ff9b::'), 96];
 
+/**
+ * IANA IPv4 Special-Purpose Address Registry blocks, plus multicast and the
+ * reserved block. Same list as IPV4_BLOCKS in the shared address policy of
+ * @peac/protocol (packages/protocol/src/_internal/address-policy.ts); a test
+ * checks that the two lists agree. Used by the allowCidrs acknowledgement check.
+ */
+export const SPECIAL_PURPOSE_CIDRS_V4: readonly string[] = [
+  '0.0.0.0/8',
+  '10.0.0.0/8',
+  '100.64.0.0/10',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '172.16.0.0/12',
+  '192.0.0.0/24',
+  '192.0.2.0/24',
+  '192.31.196.0/24',
+  '192.52.193.0/24',
+  '192.88.99.0/24',
+  '192.168.0.0/16',
+  '192.175.48.0/24',
+  '198.18.0.0/15',
+  '198.51.100.0/24',
+  '203.0.113.0/24',
+  '224.0.0.0/4',
+  '240.0.0.0/4',
+];
+
+/**
+ * IANA IPv6 Special-Purpose Address Registry blocks inside global unicast space
+ * (2000::/3). Same list as IPV6_BLOCKS_IN_GLOBAL in the shared address policy of
+ * @peac/protocol (packages/protocol/src/_internal/address-policy.ts); a test
+ * checks that the two lists agree. Used by the allowCidrs acknowledgement check.
+ */
+export const SPECIAL_PURPOSE_CIDRS_V6_IN_GLOBAL: readonly string[] = [
+  '2001::/23',
+  '2001:db8::/32',
+  '2002::/16',
+  '2620:4f:8000::/48',
+  '3fff::/20',
+];
+
 // Error codes imported from codes.ts (single source of truth)
 // Re-export for testing subpath consumers
 export { SAFE_FETCH_ERROR_CODES };
@@ -276,88 +317,81 @@ export function matchesAnyCidr(addr: ipaddr.IPv4 | ipaddr.IPv6, cidrStrings: str
 }
 
 /**
- * Convert IPv4 to uint32 for range comparison
+ * Inclusive address range as unsigned integers (32 bits for IPv4, 128 for IPv6)
  * @internal
  */
-function ipv4ToUint32(ip: ipaddr.IPv4): number {
-  const octets = ip.octets;
-  return (octets[0] << 24) + (octets[1] << 16) + (octets[2] << 8) + octets[3];
+interface AddressRange {
+  start: bigint;
+  end: bigint;
 }
 
 /**
- * Convert IPv6 to BigInt for range comparison
+ * Unsigned integer value of an address
  * @internal
  */
-function ipv6ToBigInt(ip: ipaddr.IPv6): bigint {
-  const parts = ip.parts;
-  let result = BigInt(0);
-  for (let i = 0; i < 8; i++) {
-    result = (result << BigInt(16)) + BigInt(parts[i]);
+function addressValue(address: ipaddr.IPv4 | ipaddr.IPv6): bigint {
+  let value = 0n;
+  for (const byte of address.toByteArray()) {
+    value = (value << 8n) | BigInt(byte);
   }
-  return result;
+  return value;
 }
 
 /**
- * Calculate CIDR end address for IPv4
+ * Every address a CIDR matches. Host bits in the CIDR text are cleared, as in
+ * matchesAnyCidr, so the range is the one the entry really allows.
  * @internal
  */
-function ipv4CidrEnd(network: ipaddr.IPv4, prefixLen: number): number {
-  const start = ipv4ToUint32(network);
-  const hostBits = 32 - prefixLen;
-  return start + ((1 << hostBits) - 1);
+function cidrRange(network: ipaddr.IPv4 | ipaddr.IPv6, prefixLen: number): AddressRange {
+  const hostBits = BigInt((network.kind() === 'ipv4' ? 32 : 128) - prefixLen);
+  const start = (addressValue(network) >> hostBits) << hostBits;
+  return { start, end: start + (1n << hostBits) - 1n };
 }
 
 /**
- * Calculate CIDR end address for IPv6
+ * Ranges overlap when each starts no later than the other ends
  * @internal
  */
-function ipv6CidrEnd(network: ipaddr.IPv6, prefixLen: number): bigint {
-  const start = ipv6ToBigInt(network);
-  const hostBits = BigInt(128 - prefixLen);
-  return start + ((BigInt(1) << hostBits) - BigInt(1));
+function rangesOverlap(a: AddressRange, b: AddressRange): boolean {
+  return a.start <= b.end && b.start <= a.end;
 }
 
 /**
- * Check if two IPv4 CIDR ranges overlap using robust range comparison
+ * Ranges of static CIDR text; throws on a malformed entry
  * @internal
  */
-function ipv4RangesOverlap(
-  net1: ipaddr.IPv4,
-  prefix1: number,
-  net2: ipaddr.IPv4,
-  prefix2: number
-): boolean {
-  const start1 = ipv4ToUint32(net1);
-  const end1 = ipv4CidrEnd(net1, prefix1);
-  const start2 = ipv4ToUint32(net2);
-  const end2 = ipv4CidrEnd(net2, prefix2);
-
-  // Ranges overlap if one starts before the other ends
-  return start1 <= end2 && start2 <= end1;
+function staticRanges(cidrs: readonly string[]): AddressRange[] {
+  return cidrs.map((cidr) => {
+    const [network, prefixLen] = ipaddr.parseCIDR(cidr);
+    return cidrRange(network, prefixLen);
+  });
 }
 
-/**
- * Check if two IPv6 CIDR ranges overlap using robust range comparison
- * @internal
- */
-function ipv6RangesOverlap(
-  net1: ipaddr.IPv6,
-  prefix1: number,
-  net2: ipaddr.IPv6,
-  prefix2: number
-): boolean {
-  const start1 = ipv6ToBigInt(net1);
-  const end1 = ipv6CidrEnd(net1, prefix1);
-  const start2 = ipv6ToBigInt(net2);
-  const end2 = ipv6CidrEnd(net2, prefix2);
+/** Every IPv4 range that isPrivateIP blocks by default */
+const DANGEROUS_RANGES_V4: readonly AddressRange[] = [
+  ...staticRanges(SPECIAL_PURPOSE_CIDRS_V4),
+  ...ADDITIONAL_BLOCKED_CIDRS_V4.map(([network, prefixLen]) => cidrRange(network, prefixLen)),
+];
 
-  // Ranges overlap if one starts before the other ends
-  return start1 <= end2 && start2 <= end1;
-}
+/** IPv6 global unicast space (2000::/3) */
+const GLOBAL_UNICAST_RANGE_V6: AddressRange = cidrRange(
+  IPV6_GLOBAL_UNICAST[0],
+  IPV6_GLOBAL_UNICAST[1]
+);
+
+/** IPv6 ranges inside global unicast space that isPrivateIP blocks by default */
+const DANGEROUS_RANGES_V6_IN_GLOBAL: readonly AddressRange[] = [
+  ...staticRanges(SPECIAL_PURPOSE_CIDRS_V6_IN_GLOBAL),
+  ...ADDITIONAL_BLOCKED_CIDRS_V6.map(([network, prefixLen]) => cidrRange(network, prefixLen)),
+];
 
 /**
- * Check if a CIDR string overlaps with any dangerous/private ranges
- * Uses robust range-based overlap detection (conservative - false positives OK)
+ * Check if an allowCidrs entry reaches any address that is blocked by default,
+ * so that it needs the dangerous-range acknowledgement.
+ *
+ * The entry's whole range, with host bits cleared, is compared against every
+ * blocked range. An IPv6 entry must also lie wholly inside global unicast space
+ * (2000::/3). An entry that does not parse is dangerous (fail-closed).
  * @internal
  */
 export function cidrOverlapsDangerousRanges(cidrStr: string): boolean {
@@ -370,65 +404,23 @@ export function cidrOverlapsDangerousRanges(cidrStr: string): boolean {
   const [network, prefixLen] = parsed;
 
   try {
+    const entry = cidrRange(network, prefixLen);
+
     if (network.kind() === 'ipv4') {
-      // Type assertion: we've confirmed it's IPv4 via kind() check
-      const networkV4 = network as ipaddr.IPv4;
-
-      // Check if the network address itself falls into a blocked range
-      const range = networkV4.range();
-      if (BLOCKED_IPV4_RANGES.has(range)) {
-        return true;
-      }
-
-      // Check overlap with additional blocked CIDRs using robust range comparison
-      for (const [blockedNet, blockedPrefix] of ADDITIONAL_BLOCKED_CIDRS_V4) {
-        if (ipv4RangesOverlap(networkV4, prefixLen, blockedNet, blockedPrefix)) {
-          return true;
-        }
-      }
-
-      // Also check if any IP in the CIDR could fall into ipaddr.js special ranges
-      // Sample endpoints and midpoint of the CIDR
-      const samplePoints = [
-        ipv4ToUint32(networkV4),
-        ipv4CidrEnd(networkV4, prefixLen),
-        Math.floor((ipv4ToUint32(networkV4) + ipv4CidrEnd(networkV4, prefixLen)) / 2),
-      ];
-
-      for (const point of samplePoints) {
-        try {
-          const testIp = ipaddr.IPv4.parse(
-            `${(point >>> 24) & 0xff}.${(point >>> 16) & 0xff}.${(point >>> 8) & 0xff}.${point & 0xff}`
-          );
-          if (BLOCKED_IPV4_RANGES.has(testIp.range())) {
-            return true;
-          }
-        } catch {
-          // Parsing error, skip this sample
-        }
-      }
-    } else {
-      // Type assertion: we've confirmed it's IPv6 via kind() check
-      const networkV6 = network as ipaddr.IPv6;
-
-      // IPv6
-      const range = networkV6.range();
-      if (BLOCKED_IPV6_RANGES.has(range)) {
-        return true;
-      }
-
-      for (const [blockedNet, blockedPrefix] of ADDITIONAL_BLOCKED_CIDRS_V6) {
-        if (ipv6RangesOverlap(networkV6, prefixLen, blockedNet, blockedPrefix)) {
-          return true;
-        }
-      }
+      return DANGEROUS_RANGES_V4.some((blocked) => rangesOverlap(entry, blocked));
     }
+
+    // Addresses outside global unicast space are blocked by default, so any
+    // CIDR not wholly inside 2000::/3 is dangerous
+    if (entry.start < GLOBAL_UNICAST_RANGE_V6.start || entry.end > GLOBAL_UNICAST_RANGE_V6.end) {
+      return true;
+    }
+
+    return DANGEROUS_RANGES_V6_IN_GLOBAL.some((blocked) => rangesOverlap(entry, blocked));
   } catch {
     // Any error during calculation, treat as dangerous (fail-closed)
     return true;
   }
-
-  return false;
 }
 
 /**
