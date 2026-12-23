@@ -11,10 +11,10 @@ Logs and traces correlate activity inside one organization's systems. They are d
 | Property              | Logs / traces / OTel                    | PEAC records                                    |
 | --------------------- | --------------------------------------- | ----------------------------------------------- |
 | Scope                 | Local to one system                     | Portable across organizational boundaries       |
-| Verifier              | Needs access to the system's log store  | Any party with the issuer's public key          |
-| Authenticity          | Trust the storage system                | Ed25519 signature over JCS-canonicalized claims |
-| Survives org boundary | No (unless exported, and then unsigned) | Yes                                             |
-| Tamper-evident        | No                                      | Yes (signature over JCS-canonicalized claims)   |
+| Verifier              | Needs the log store or an export of it  | Any party with the issuer's public key          |
+| Authenticity          | Rests on the storage system; some sign  | Ed25519 signature over the record's exact bytes |
+| Survives org boundary | If exported; signing varies by system   | Yes                                             |
+| Tamper-evident        | Varies; some systems sign or hash-chain | Yes (a changed record fails verification)       |
 
 PEAC is complementary to observability, not a replacement. `receipt_ref` is emitted as an OTel span attribute so traces can point at receipts without carrying the JWS inline. Use your existing OTel / Datadog / Langfuse stack for internal visibility; add PEAC when another party needs proof.
 
