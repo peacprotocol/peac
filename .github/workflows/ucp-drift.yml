@@ -2,8 +2,9 @@ name: UCP Signing-Spec Drift Check
 
 # Scheduled check for upstream UCP signing-specification changes.
 # Compares the vendored snapshot of signing-critical invariants
-# (specs/upstream/ucp/signatures-snapshot.json) against the pinned upstream
-# signing spec, and fails when a newer upstream release tag appears.
+# (specs/upstream/ucp/signatures-snapshot.json) against the upstream signing
+# spec at the pinned commit, and fails when the pinned tag points to different
+# signing text or when a newer upstream release tag appears.
 # Not a required PR check; makes no claim of official UCP conformance.
 
 on:
@@ -23,6 +24,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
