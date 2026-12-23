@@ -139,6 +139,55 @@ export async function startHttpServer(handler: http.RequestListener): Promise<Te
   };
 }
 
+/** A loopback key server whose documents a test can replace. */
+export interface KeyServer {
+  readonly port: number;
+  /** Issuer origin that reaches this server: `http://localhost:<port>` */
+  readonly issuer: string;
+  /**
+   * Serve key documents from a table of path-plus-query to JSON text. Other
+   * paths get the fallback body, or 404 when there is none. Returns the list
+   * of paths fetched from now on.
+   */
+  serveKeys(routes: Record<string, string>, fallback?: string): string[];
+  close(): Promise<void>;
+}
+
+/**
+ * Start a key server on 127.0.0.1. Reach it through `issuer` with
+ * `allowLocalhost: true` and `stubDns({ localhost: ['127.0.0.1'] })`, so key
+ * fetches use the package's own transport. Until serveKeys() is called every
+ * path gets 404.
+ */
+export async function startKeyServer(): Promise<KeyServer> {
+  let routes: Record<string, string> = {};
+  let fallback: string | undefined;
+  let fetched: string[] = [];
+  const server = await startHttpServer((req, res) => {
+    const path = req.url ?? '';
+    fetched.push(path);
+    const body = routes[path] ?? fallback;
+    if (body === undefined) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('not found');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(body);
+  });
+  return {
+    port: server.port,
+    issuer: `http://localhost:${server.port}`,
+    serveKeys(nextRoutes, nextFallback) {
+      routes = nextRoutes;
+      fallback = nextFallback;
+      fetched = [];
+      return fetched;
+    },
+    close: () => server.close(),
+  };
+}
+
 /** Start a TCP server on 127.0.0.1 that counts and drops every connection. */
 export async function startCountingTcpServer(): Promise<{
   readonly port: number;
