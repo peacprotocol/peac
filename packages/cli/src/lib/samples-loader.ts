@@ -31,16 +31,17 @@ export interface ValidSampleDefinition {
 }
 
 /**
- * Invalid / edge sample: a rejection fixture expressed as raw legacy claims
- * that are signed directly (not issued), so it can carry intentionally invalid
- * shapes that issue() would refuse to produce.
+ * Invalid / edge sample: a rejection fixture expressed as raw claims that are
+ * signed directly (not issued), so it can carry intentionally invalid shapes
+ * that issue() would refuse to produce. `record-claims` are signed as written
+ * in the current format; `legacy-claims` are signed as a legacy receipt.
  */
-export interface LegacySampleDefinition {
+export interface RejectionSampleDefinition {
   id: string;
   name: string;
   description: string;
   category: 'invalid' | 'edge';
-  format: 'legacy-claims';
+  format: 'record-claims' | 'legacy-claims';
   claims: Record<string, unknown>;
   header?: Record<string, unknown>;
   expectedError?: string;
@@ -49,7 +50,7 @@ export interface LegacySampleDefinition {
 /**
  * Sample definition (discriminated by category/format).
  */
-export type SampleDefinition = ValidSampleDefinition | LegacySampleDefinition;
+export type SampleDefinition = ValidSampleDefinition | RejectionSampleDefinition;
 
 /**
  * Embedded fallback samples (used when specs folder not available)
@@ -133,48 +134,35 @@ const EMBEDDED_SAMPLES: SampleDefinition[] = [
     },
   },
   {
-    id: 'expired',
-    name: 'Expired Receipt',
-    description: 'Receipt that has already expired (for testing rejection)',
-    category: 'invalid',
-    format: 'legacy-claims',
-    claims: {
-      iss: 'https://sandbox.peacprotocol.org',
-      aud: 'https://example.com',
-      iat: 0, // Will be set to now - 7200 at generation time
-      exp: 0, // Will be set to now - 3600 at generation time
-      rid: 'sample-expired-001',
-    },
-    expectedError: 'E_EXPIRED_RECEIPT',
-  },
-  {
     id: 'future-iat',
     name: 'Future IAT',
-    description: 'Receipt with iat in the future (should be rejected)',
+    description: 'Record with iat in the future (should be rejected)',
     category: 'invalid',
-    format: 'legacy-claims',
+    format: 'record-claims',
     claims: {
+      peac_version: '0.2',
+      kind: 'evidence',
+      type: 'org.peacprotocol/access',
       iss: 'https://sandbox.peacprotocol.org',
-      aud: 'https://example.com',
-      iat: 0, // Will be set to now + 3600 at generation time
-      exp: 0, // Will be set to now + 7200 at generation time
-      rid: 'sample-future-iat-001',
+      iat: 4102444800, // 2100-01-01T00:00:00Z
+      jti: 'sample-future-iat-001',
     },
-    expectedError: 'E_FUTURE_IAT',
+    expectedError: 'E_NOT_YET_VALID',
   },
   {
     id: 'missing-iss',
     name: 'Missing Issuer',
-    description: 'Receipt missing required iss claim (for testing validation)',
+    description: 'Record missing the required iss claim (should be rejected)',
     category: 'invalid',
-    format: 'legacy-claims',
+    format: 'record-claims',
     claims: {
-      aud: 'https://example.com',
-      iat: 0,
-      exp: 0,
-      rid: 'sample-no-iss-001',
+      peac_version: '0.2',
+      kind: 'evidence',
+      type: 'org.peacprotocol/access',
+      iat: 1767225600, // 2026-01-01T00:00:00Z
+      jti: 'sample-missing-iss-001',
     },
-    expectedError: 'E_MISSING_CLAIM',
+    expectedError: 'E_INVALID_FORMAT',
   },
 ];
 
@@ -253,10 +241,11 @@ function loadSampleFromFile(
       };
     }
 
-    // Invalid / edge samples are raw legacy claims (rejection fixtures). They
-    // carry no format, or an explicit "legacy-claims"; anything else is
-    // surfaced and skipped rather than silently treated as claims.
-    if (content.format !== undefined && content.format !== 'legacy-claims') {
+    // Invalid / edge samples are raw claims (rejection fixtures). Without a
+    // format they are legacy claims; an unknown format is surfaced and skipped
+    // rather than silently treated as claims.
+    const format = content.format ?? 'legacy-claims';
+    if (format !== 'record-claims' && format !== 'legacy-claims') {
       process.stderr.write(
         `samples-loader: skipping '${id}' (unexpected format "${content.format}" for ${category} sample)\n`
       );
@@ -274,7 +263,7 @@ function loadSampleFromFile(
       name,
       description,
       category,
-      format: 'legacy-claims',
+      format,
       claims,
       header: content.header,
       expectedError: content.expected_error,

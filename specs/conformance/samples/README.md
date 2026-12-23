@@ -15,8 +15,7 @@ samples/
     mcp-tool-run.json       # MCP tool run (org.peacprotocol/mcp extension)
     payment-event.json      # Payment event (org.peacprotocol/commerce extension)
     event-time-record.json  # Carries an event time (occurred_at)
-  invalid/                  # Legacy rejection fixtures (raw claims, intentionally invalid)
-    expired.json
+  invalid/                  # Rejection fixtures (raw claims, intentionally invalid)
     future-iat.json
     missing-iss.json
   bundles/
@@ -26,8 +25,9 @@ samples/
 Valid samples are stored as `issue()` input recipes (`format: "issue-options"`).
 The CLI issues them through the current issue path at generation time, so the
 generated records are current and locally verifiable. Invalid samples are stored
-as raw legacy claims so they can carry intentionally invalid shapes that the
-issue path would refuse to produce.
+as raw claims of the current format (`format: "record-claims"`) that the CLI signs
+as written, so they can carry intentionally invalid shapes that the issue path
+would refuse to produce.
 
 ## Generating Signed Samples
 
@@ -74,11 +74,11 @@ local verification:
 
 ### Invalid Samples
 
-These are legacy rejection fixtures that local verification rejects:
+These are rejection fixtures. Local verification rejects each one with the code
+in its `expected_error`:
 
-- **expired**: already expired
-- **future-iat**: issuance time in the future (clock-skew violation)
-- **missing-iss**: missing the required issuer claim
+- **future-iat**: issuance time in the future (`E_NOT_YET_VALID`)
+- **missing-iss**: missing the required issuer claim (`E_INVALID_FORMAT`)
 
 ## Using Samples
 

@@ -15,7 +15,7 @@
 import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
-import { sign, generateKeypair, base64urlEncode, decode } from '@peac/crypto';
+import { sign, signWire02, generateKeypair, base64urlEncode, decode } from '@peac/crypto';
 import { issue } from '@peac/protocol';
 import { getSamples, getSampleById, type SampleCategory } from '../lib/samples-loader.js';
 import { getVersion } from '../lib/version.js';
@@ -55,7 +55,7 @@ function outputError(
 }
 
 /**
- * Apply time adjustments to claims based on sample type
+ * Apply time adjustments to legacy claims based on sample type
  */
 function applyTimeAdjustments(
   claims: Record<string, unknown>,
@@ -209,7 +209,11 @@ samples
           console.log('Issue input (current PEAC signed interaction record):');
           console.log(JSON.stringify(sample.input, null, 2));
         } else {
-          console.log('Claims (legacy rejection fixture):');
+          console.log(
+            sample.format === 'record-claims'
+              ? 'Claims (rejection fixture, signed as written):'
+              : 'Claims (legacy rejection fixture):'
+          );
           console.log(JSON.stringify(sample.claims, null, 2));
           if (sample.expectedError) {
             console.log(`\nExpected Error: ${sample.expectedError}`);
@@ -400,20 +404,23 @@ samples
             fs.writeFileSync(filepath, jws);
           }
         } else {
-          // Invalid / edge samples remain raw legacy claims (rejection
-          // fixtures), signed directly so they can carry intentionally invalid
-          // shapes that issue() would refuse to produce.
-          const adjustedClaims = applyTimeAdjustments(sample.claims, sample.id, generationNow);
+          // Invalid / edge samples are raw claims (rejection fixtures), signed
+          // directly so they can carry intentionally invalid shapes that
+          // issue() would refuse to produce.
+          const current = sample.format === 'record-claims';
+          const claims = current
+            ? sample.claims
+            : applyTimeAdjustments(sample.claims, sample.id, generationNow);
           if (options.format === 'json') {
             const output = {
               $comment: sample.description,
               header: { alg: 'EdDSA', typ: 'interaction-record+jwt', kid },
-              payload: adjustedClaims,
+              payload: claims,
               ...(sample.expectedError ? { expected_error: sample.expectedError } : {}),
             };
             fs.writeFileSync(filepath, JSON.stringify(output, null, 2));
           } else {
-            const jws = await sign(adjustedClaims, privateKeyBytes, kid);
+            const jws = await (current ? signWire02 : sign)(claims, privateKeyBytes, kid);
             fs.writeFileSync(filepath, jws);
           }
         }
