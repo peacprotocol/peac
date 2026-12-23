@@ -26,6 +26,7 @@
  * | Invariant | Enforcement |
  * |-----------|-------------|
  * | HTTPS only | URL scheme validation before fetch |
+ * | No bad ports | WHATWG Fetch bad-port list checked on the URL before any lookup |
  * | No redirects (pointer fetch) | `redirect: 'manual'` + policy check |
  * | Response size cap | Streaming with byte counter, abort on limit |
  * | Timeout | AbortController with configurable timeout |
@@ -48,11 +49,16 @@
  * |-------------------|-------------------|-------------|-------|
  * | Node.js           | YES               | YES         | Resolve once, vet, connect to the vetted address |
  * | Browser           | NO                | NO          | Relies on server-side validation |
- * | Cloudflare Workers| NO                | NO          | No DNS access, relies on CF network |
- * | Deno              | NO                | NO          | dns module not available by default |
+ * | Cloudflare Workers| NO                | NO          | fetch(), also with nodejs_compat; relies on CF network |
+ * | Vercel Edge       | NO                | NO          | fetch(), also when process.versions.node is present |
+ * | Deno 2            | YES               | YES         | Node.js built-ins (process.getBuiltinModule); reported as `node` |
+ * | Deno, older       | NO                | NO          | fetch() when the Node.js built-ins are not available |
  * | Bun               | YES               | YES         | Compatible with Node.js dns module |
  *
- * Use `getSSRFCapabilities()` to detect runtime capabilities.
+ * Detection follows @peac/jwks-cache (see _internal/runtime.ts). On Node.js,
+ * Bun and Deno 2 the fetch fails, rather than falling back to fetch(), when
+ * the built-in modules cannot be used. Use `getSSRFCapabilities()` to detect
+ * runtime capabilities.
  *
  * @packageDocumentation
  */
@@ -60,6 +66,9 @@
 import type { LookupAddress, LookupOptions } from 'dns';
 import { VERIFIER_LIMITS, VERIFIER_NETWORK } from '@peac/kernel';
 import { classifyAddress, hostIpLiteral } from './_internal/address-policy.js';
+import { hasBadPort } from './_internal/bad-ports.js';
+import { fetchDeadlinesFor } from './_internal/fetch-deadlines.js';
+import { detectRuntime, usesAddressChecks } from './_internal/runtime.js';
 
 // ---------------------------------------------------------------------------
 // SSRF Capability Model
@@ -141,108 +150,102 @@ export function getSSRFCapabilities(): SSRFCapabilities {
 
 /**
  * Internal: Detect runtime capabilities
+ *
+ * Uses the same runtime detection as ssrfSafeFetch (see
+ * _internal/runtime.ts): Bun, Node.js and Deno 2 (reported as `node`)
+ * resolve and check addresses; Cloudflare Workers use fetch() even with
+ * nodejs_compat, and Vercel Edge and Deno without the Node.js built-ins use
+ * fetch().
  */
 function detectCapabilities(): SSRFCapabilities {
-  // Check for Node.js
-  if (typeof process !== 'undefined' && process.versions?.node) {
-    return {
-      runtime: 'node',
-      dnsPreResolution: true,
-      ipBlocking: true,
-      networkIsolation: false,
-      protectionLevel: 'full',
-      notes: [
-        'Hostnames are resolved once via the Node.js dns module',
-        'Every resolved address must be a global unicast address',
-        'The connection is made only to a vetted address',
-      ],
-    };
-  }
+  switch (detectRuntime()) {
+    case 'node':
+      return {
+        runtime: 'node',
+        dnsPreResolution: true,
+        ipBlocking: true,
+        networkIsolation: false,
+        protectionLevel: 'full',
+        notes: [
+          'Hostnames are resolved once via the Node.js dns module',
+          'Every resolved address must be a global unicast address',
+          'The connection is made only to a vetted address',
+        ],
+      };
 
-  // Check for Bun
-  if (typeof process !== 'undefined' && process.versions?.bun) {
-    return {
-      runtime: 'bun',
-      dnsPreResolution: true,
-      ipBlocking: true,
-      networkIsolation: false,
-      protectionLevel: 'full',
-      notes: [
-        'Full SSRF protection available via Bun dns compatibility',
-        'DNS resolution checked before HTTP connection',
-      ],
-    };
-  }
+    case 'bun':
+      return {
+        runtime: 'bun',
+        dnsPreResolution: true,
+        ipBlocking: true,
+        networkIsolation: false,
+        protectionLevel: 'full',
+        notes: [
+          'Hostnames are resolved once via the dns module (Node.js compatibility)',
+          'Every resolved address must be a global unicast address',
+          'The connection is made only to a vetted address',
+        ],
+      };
 
-  // Check for Deno
-  if (typeof globalThis !== 'undefined' && 'Deno' in globalThis) {
-    return {
-      runtime: 'deno',
-      dnsPreResolution: false,
-      ipBlocking: false,
-      networkIsolation: false,
-      protectionLevel: 'partial',
-      notes: [
-        'DNS pre-resolution not available in Deno by default',
-        'SSRF protection limited to URL validation and response limits',
-        'Consider using Deno.connect with hostname resolution for enhanced protection',
-      ],
-    };
-  }
+    case 'deno':
+      return {
+        runtime: 'deno',
+        dnsPreResolution: false,
+        ipBlocking: false,
+        networkIsolation: false,
+        protectionLevel: 'partial',
+        notes: [
+          'Requests go through fetch(); this Deno does not provide the Node.js built-ins (process.getBuiltinModule)',
+          'SSRF protection limited to URL validation and response limits',
+          'Consider using Deno.connect with hostname resolution for enhanced protection',
+        ],
+      };
 
-  // Check for Cloudflare Workers
-  if (
-    typeof globalThis !== 'undefined' &&
-    typeof (globalThis as Record<string, unknown>).caches !== 'undefined' &&
-    typeof (globalThis as Record<string, unknown>).HTMLRewriter !== 'undefined'
-  ) {
-    return {
-      runtime: 'cloudflare-workers',
-      dnsPreResolution: false,
-      ipBlocking: false,
-      networkIsolation: true,
-      protectionLevel: 'partial',
-      notes: [
-        'Cloudflare Workers provide network-level isolation',
-        'DNS pre-resolution not available in Workers runtime',
-        'CF network blocks many SSRF vectors at infrastructure level',
-        'SSRF protection supplemented by URL validation and response limits',
-      ],
-    };
-  }
+    case 'cloudflare-workers':
+      return {
+        runtime: 'cloudflare-workers',
+        dnsPreResolution: false,
+        ipBlocking: false,
+        networkIsolation: true,
+        protectionLevel: 'partial',
+        notes: [
+          'Cloudflare Workers provide network-level isolation',
+          'Requests go through fetch(); DNS pre-resolution is not used, even with nodejs_compat',
+          'CF network blocks many SSRF vectors at infrastructure level',
+          'SSRF protection supplemented by URL validation and response limits',
+        ],
+      };
 
-  // Check for browser environment
-  // Use globalThis to avoid DOM type references
-  const g = globalThis as Record<string, unknown>;
-  if (typeof g.window !== 'undefined' || typeof g.document !== 'undefined') {
-    return {
-      runtime: 'browser',
-      dnsPreResolution: false,
-      ipBlocking: false,
-      networkIsolation: false,
-      protectionLevel: 'minimal',
-      notes: [
-        'Browser environment detected; DNS pre-resolution not available',
-        'SSRF protection limited to URL scheme validation',
-        'Consider validating URLs server-side before browser fetch',
-        'Same-origin policy provides some protection against SSRF',
-      ],
-    };
-  }
+    case 'browser':
+      return {
+        runtime: 'browser',
+        dnsPreResolution: false,
+        ipBlocking: false,
+        networkIsolation: false,
+        protectionLevel: 'minimal',
+        notes: [
+          'Browser environment detected; DNS pre-resolution not available',
+          'SSRF protection limited to URL scheme validation',
+          'Consider validating URLs server-side before browser fetch',
+          'Same-origin policy provides some protection against SSRF',
+        ],
+      };
 
-  // Generic edge runtime
-  return {
-    runtime: 'edge-generic',
-    dnsPreResolution: false,
-    ipBlocking: false,
-    networkIsolation: false,
-    protectionLevel: 'partial',
-    notes: [
-      'Edge runtime detected; DNS pre-resolution may not be available',
-      'SSRF protection limited to URL validation and response limits',
-      'Verify runtime provides additional network-level protections',
-    ],
-  };
+    case 'edge-generic':
+    default:
+      return {
+        runtime: 'edge-generic',
+        dnsPreResolution: false,
+        ipBlocking: false,
+        networkIsolation: false,
+        protectionLevel: 'partial',
+        notes: [
+          'Edge runtime detected; requests go through fetch() without DNS pre-resolution',
+          'SSRF protection limited to URL validation and response limits',
+          'Verify runtime provides additional network-level protections',
+        ],
+      };
+  }
 }
 
 /**
@@ -367,21 +370,25 @@ interface DNSResolutionFailure {
 /**
  * Resolve hostname to IP addresses (platform-specific)
  *
- * In Node.js environments, this uses dns.resolve.
- * In browser environments, we cannot check IPs before fetch.
+ * On Node.js, Bun and Deno 2 this uses dns.resolve4 / dns.resolve6; if the
+ * built-ins cannot be used, resolution fails (it never falls back to
+ * fetch()). Where the runtime's fetch() resolves names (Vercel Edge,
+ * Cloudflare Workers, Deno without the Node.js built-ins, browsers; see
+ * _internal/runtime.ts), IPs cannot be checked before the fetch.
  */
 async function resolveHostname(
   hostname: string
 ): Promise<DNSResolutionResult | DNSResolutionFailure> {
+  const addressChecks = usesAddressChecks(detectRuntime());
+
   // An IP literal is vetted as-is and never sent to DNS
   const literal = hostIpLiteral(hostname);
   if (literal !== null) {
-    const nodeRuntime = typeof process !== 'undefined' && Boolean(process.versions?.node);
-    return { ok: true, ips: [literal], browser: !nodeRuntime };
+    return { ok: true, ips: [literal], browser: !addressChecks };
   }
 
-  // Node.js environment detection
-  if (typeof process !== 'undefined' && process.versions?.node) {
+  // Node.js, Bun and Deno 2: resolve and check every address before connecting
+  if (addressChecks) {
     try {
       const dns = await import('dns');
       const { promisify } = await import('util');
@@ -445,18 +452,114 @@ async function discardBody(response: Response): Promise<void> {
   await response.body?.cancel();
 }
 
+/** A connection that did not finish its TLS handshake within its deadline. */
+class ConnectTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`Connection timeout after ${timeoutMs}ms`);
+    this.name = 'ConnectTimeoutError';
+  }
+}
+
+/**
+ * Open one TLS connection to a vetted address and close it again, failing
+ * with ConnectTimeoutError when no handshake finishes within `timeoutMs`.
+ * Returns the address whose handshake finished.
+ *
+ * Used on Bun, whose node:https client does not expose its connection: the
+ * request's 'socket' event carries a placeholder that emits no
+ * 'secureConnect' (observed on Bun 1.3). The addresses are tried in order
+ * under one deadline, but only while no TCP connection has been made: a
+ * failure before 'connect' (refused, unreachable) moves to the next address,
+ * while a failure after it (the certificate, the TLS handshake) ends the
+ * attempt with that error. The certificate is checked as for the request
+ * itself; no request is sent on this connection.
+ */
+async function connectWithin(
+  entries: readonly LookupAddress[],
+  target: URL,
+  host: string,
+  timeoutMs: number,
+  signal: AbortSignal
+): Promise<LookupAddress> {
+  const tls = await import('tls');
+  const { isIP } = await import('net');
+  const port = target.port === '' ? 443 : Number(target.port);
+  const servername = isIP(host) === 0 ? host : undefined;
+
+  return new Promise<LookupAddress>((resolve, reject) => {
+    let socket: import('tls').TLSSocket | undefined;
+    let next = 0;
+    let lastError: unknown;
+    let settled = false;
+    const finish = (err: unknown, reached?: LookupAddress): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      socket?.destroy();
+      if (reached !== undefined) resolve(reached);
+      else reject(err);
+    };
+    const onAbort = (): void => finish(signal.reason ?? new Error('Aborted'));
+    const timer = setTimeout(() => finish(new ConnectTimeoutError(timeoutMs)), timeoutMs);
+    const tryNext = (): void => {
+      if (settled) return;
+      if (next >= entries.length) {
+        finish(lastError ?? new Error('No vetted address accepted a connection'));
+        return;
+      }
+      const entry = entries[next++];
+      const attempt = tls.connect({ host: entry.address, port, servername });
+      socket = attempt;
+      let connected = false;
+      let failed = false;
+      const fail = (err: Error): void => {
+        if (failed || settled) return;
+        failed = true;
+        attempt.destroy();
+        if (connected) {
+          finish(err);
+        } else {
+          lastError = err;
+          tryNext();
+        }
+      };
+      attempt.once('connect', () => {
+        connected = true;
+      });
+      attempt.once('secureConnect', () => finish(undefined, entry));
+      attempt.on('error', fail);
+      attempt.once('close', () =>
+        fail(new Error('Connection closed before the TLS handshake finished'))
+      );
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    tryNext();
+  });
+}
+
 /**
  * GET a URL over HTTPS, connecting only to the given vetted addresses.
  *
  * The hostname is never resolved again: the socket lookup returns the vetted
  * addresses, while the URL host is still used for the Host header, TLS SNI and
- * certificate verification. Redirects are not followed.
+ * certificate verification. Redirects are not followed. With
+ * `connectTimeoutMs`, the request fails with ConnectTimeoutError when the TLS
+ * handshake has not finished in time. On Bun, where the request's handshake
+ * cannot be observed, that deadline applies to a connection opened first
+ * (see connectWithin), the request is then made to the address that
+ * connection reached, and the request itself is bounded by `signal`.
  */
 async function fetchFromVettedAddresses(
   url: string,
   addresses: readonly string[],
   headers: Record<string, string>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  connectTimeoutMs?: number
 ): Promise<Response> {
   const https = await import('https');
   const { isIP } = await import('net');
@@ -470,6 +573,17 @@ async function fetchFromVettedAddresses(
     family: address.includes(':') ? 6 : 4,
   }));
 
+  let requestEntries: readonly LookupAddress[] = entries;
+  let requestConnectTimeoutMs = connectTimeoutMs;
+  if (connectTimeoutMs !== undefined && detectRuntime() === 'bun') {
+    // The request goes to the same address as the connection opened first
+    requestEntries = [await connectWithin(entries, target, host, connectTimeoutMs, signal)];
+    requestConnectTimeoutMs = undefined;
+  }
+
+  // The answer is given asynchronously, as dns.lookup gives it: Deno reports a
+  // connection that --allow-net refuses by throwing from inside the answer,
+  // which only reaches the request as an error when the answer comes later
   const lookup = (
     _hostname: string,
     options: LookupOptions,
@@ -479,18 +593,38 @@ async function fetchFromVettedAddresses(
       family?: number
     ) => void
   ): void => {
-    if (options.all) {
-      callback(null, entries);
-    } else {
-      callback(null, entries[0].address, entries[0].family);
-    }
+    queueMicrotask(() => {
+      if (options.all) {
+        callback(null, [...requestEntries]);
+      } else {
+        callback(null, requestEntries[0].address, requestEntries[0].family);
+      }
+    });
   };
 
   return new Promise<Response>((resolve, reject) => {
+    let connectTimer: ReturnType<typeof setTimeout> | undefined;
+    let responded = false;
+    let destroyedWith: Error | undefined;
+    const clearConnectTimer = (): void => {
+      if (connectTimer !== undefined) {
+        clearTimeout(connectTimer);
+        connectTimer = undefined;
+      }
+    };
     const req = https.request(
       target,
-      { method: 'GET', headers, lookup, agent: false, signal },
+      {
+        method: 'GET',
+        // The body is not decompressed here, so ask for a plain one
+        headers: { 'Accept-Encoding': 'identity', ...headers },
+        lookup,
+        agent: false,
+        signal,
+      },
       (res) => {
+        responded = true;
+        clearConnectTimer();
         try {
           const status = res.statusCode ?? 0;
           const responseHeaders = new Headers();
@@ -527,6 +661,12 @@ async function fetchFromVettedAddresses(
                 settled = true;
                 controller.error(err);
               });
+              // A response that closes before 'end' must not leave a read pending
+              res.on('close', () => {
+                if (settled) return;
+                settled = true;
+                controller.error(new Error('Connection closed before the body was complete'));
+              });
             },
             pull() {
               res.resume();
@@ -543,7 +683,33 @@ async function fetchFromVettedAddresses(
         }
       }
     );
-    req.on('error', reject);
+    if (requestConnectTimeoutMs !== undefined) {
+      // The connection counts as made once the TLS handshake is done
+      connectTimer = setTimeout(() => {
+        connectTimer = undefined;
+        destroyedWith = new ConnectTimeoutError(requestConnectTimeoutMs);
+        req.destroy(destroyedWith);
+      }, requestConnectTimeoutMs);
+      req.once('socket', (socket) => {
+        socket.once('secureConnect', clearConnectTimer);
+      });
+    }
+    req.on('error', (err) => {
+      clearConnectTimer();
+      reject(err);
+    });
+    // A request that closes before its response without an 'error' event
+    // (Bun, when destroyed or aborted) must still settle
+    req.once('close', () => {
+      clearConnectTimer();
+      if (!responded) {
+        reject(
+          destroyedWith ??
+            (signal.aborted ? (signal.reason ?? new Error('Aborted')) : undefined) ??
+            new Error('Connection closed before a response')
+        );
+      }
+    });
     req.end();
   });
 }
@@ -552,7 +718,9 @@ async function fetchFromVettedAddresses(
  * Perform an SSRF-safe fetch
  *
  * This function implements the SSRF protection algorithm from VERIFIER-SECURITY-MODEL.md:
- * 1. Parse URL; reject if not https://
+ * 1. Parse URL; reject if not https://, if it contains a user name or password,
+ *    or if its port is a WHATWG Fetch bad port (the last two with reason
+ *    `invalid_url`, before any lookup)
  * 2. Resolve hostname to IP(s); an empty answer is a failure
  * 3. For each IP: reject unless it is a global unicast address
  * 4. Perform the request with timeout, connecting only to the vetted IPs
@@ -566,6 +734,85 @@ async function fetchFromVettedAddresses(
 export async function ssrfSafeFetch(
   url: string,
   options: SSRFFetchOptions = {}
+): Promise<SSRFFetchResult | SSRFFetchError> {
+  // Deadlines that callers inside this package may attach (fetch-deadlines.ts)
+  const deadlines = fetchDeadlinesFor(options);
+  if (deadlines?.totalTimeoutMs === undefined) {
+    return fetchWithPolicy(url, options, null, deadlines?.connectTimeoutMs);
+  }
+  const overall = new AbortController();
+  const timer = setTimeout(() => overall.abort(), deadlines.totalTimeoutMs);
+  try {
+    return await fetchWithPolicy(
+      url,
+      options,
+      { signal: overall.signal, timeoutMs: deadlines.totalTimeoutMs },
+      deadlines.connectTimeoutMs
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A deadline for the whole fetch: lookups, every redirect hop and the body. */
+interface TotalDeadline {
+  signal: AbortSignal;
+  timeoutMs: number;
+}
+
+const TIMED_OUT = Symbol('timed out');
+
+/** Settle with `promise`, or with TIMED_OUT as soon as the total deadline passes. */
+function beforeDeadline<T>(
+  promise: Promise<T>,
+  total: TotalDeadline | null
+): Promise<T | typeof TIMED_OUT> {
+  if (total === null) return promise;
+  const { signal } = total;
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.resolve(TIMED_OUT);
+  }
+  return new Promise<T | typeof TIMED_OUT>((resolve, reject) => {
+    const onAbort = (): void => resolve(TIMED_OUT);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
+function totalTimeoutError(total: TotalDeadline, url: string): SSRFFetchError {
+  return {
+    ok: false,
+    reason: 'timeout',
+    message: `Fetch timeout after ${total.timeoutMs}ms: ${url}`,
+  };
+}
+
+function hasCredentials(url: URL): boolean {
+  return url.username !== '' || url.password !== '';
+}
+
+function withoutCredentials(url: URL): string {
+  const copy = new URL(url.href);
+  copy.username = '';
+  copy.password = '';
+  return copy.href;
+}
+
+async function fetchWithPolicy(
+  url: string,
+  options: SSRFFetchOptions,
+  total: TotalDeadline | null,
+  connectTimeoutMs: number | undefined
 ): Promise<SSRFFetchResult | SSRFFetchError> {
   const {
     timeoutMs = VERIFIER_LIMITS.fetchTimeoutMs,
@@ -600,8 +847,31 @@ export async function ssrfSafeFetch(
     };
   }
 
+  // Step 1c: Refuse credentials in the URL, on every runtime
+  if (hasCredentials(parsedUrl)) {
+    return {
+      ok: false,
+      reason: 'invalid_url',
+      message: `URL must not contain a user name or password: ${withoutCredentials(parsedUrl)}`,
+      blockedUrl: withoutCredentials(parsedUrl),
+    };
+  }
+
+  // Step 1d: Refuse a WHATWG Fetch bad port before any lookup, on every runtime
+  if (hasBadPort(parsedUrl)) {
+    return {
+      ok: false,
+      reason: 'invalid_url',
+      message: `Port ${parsedUrl.port} is blocked: ${url}`,
+      blockedUrl: url,
+    };
+  }
+
   // Step 2: Resolve hostname to IPs
-  const dnsResult = await resolveHostname(parsedUrl.hostname);
+  const dnsResult = await beforeDeadline(resolveHostname(parsedUrl.hostname), total);
+  if (dnsResult === TIMED_OUT) {
+    return totalTimeoutError(total as TotalDeadline, url);
+  }
 
   // Step 2b: Handle DNS resolution failure (fail-closed by default)
   if (!dnsResult.ok) {
@@ -642,10 +912,16 @@ export async function ssrfSafeFetch(
   const originalOrigin = parsedUrl.origin;
 
   while (true) {
+    if (total?.signal.aborted) {
+      return totalTimeoutError(total, currentUrl);
+    }
+    // The timeout covers the headers and the whole body of each response; a
+    // total deadline, when set, also stops the request in flight
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const stopOnTotal = (): void => controller.abort();
+    total?.signal.addEventListener('abort', stopOnTotal, { once: true });
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
       const requestHeaders = {
         Accept: 'application/json, text/plain',
         ...headers,
@@ -661,10 +937,9 @@ export async function ssrfSafeFetch(
               currentUrl,
               vettedAddresses,
               requestHeaders,
-              controller.signal
+              controller.signal,
+              connectTimeoutMs
             );
-
-      clearTimeout(timeoutId);
 
       // Step 5: Handle redirects
       if (response.status >= 300 && response.status < 400) {
@@ -723,6 +998,26 @@ export async function ssrfSafeFetch(
           };
         }
 
+        // Refuse credentials in the redirect target
+        if (hasCredentials(redirectUrl)) {
+          return {
+            ok: false,
+            reason: 'invalid_url',
+            message: `Redirect URL must not contain a user name or password: ${withoutCredentials(redirectUrl)}`,
+            blockedUrl: withoutCredentials(redirectUrl),
+          };
+        }
+
+        // Refuse a WHATWG Fetch bad port before resolving the redirect target
+        if (hasBadPort(redirectUrl)) {
+          return {
+            ok: false,
+            reason: 'invalid_url',
+            message: `Redirect to blocked port ${redirectUrl.port}: ${redirectUrl.href}`,
+            blockedUrl: redirectUrl.href,
+          };
+        }
+
         // Check for cross-origin redirects (configurable for CDN compatibility)
         if (redirectUrl.origin !== originalOrigin && !allowCrossOriginRedirects) {
           return {
@@ -734,7 +1029,13 @@ export async function ssrfSafeFetch(
         }
 
         // Check redirect target IPs (DNS resolution + SSRF checks)
-        const redirectDnsResult = await resolveHostname(redirectUrl.hostname);
+        const redirectDnsResult = await beforeDeadline(
+          resolveHostname(redirectUrl.hostname),
+          total
+        );
+        if (redirectDnsResult === TIMED_OUT) {
+          return totalTimeoutError(total as TotalDeadline, redirectUrl.href);
+        }
 
         // Handle DNS failure for redirect target
         if (!redirectDnsResult.ok) {
@@ -845,14 +1146,25 @@ export async function ssrfSafeFetch(
         contentType: response.headers.get('content-type') ?? undefined,
       };
     } catch (err) {
-      if (err instanceof Error) {
-        if (err.name === 'AbortError' || err.message.includes('timeout')) {
-          return {
-            ok: false,
-            reason: 'timeout',
-            message: `Fetch timeout after ${timeoutMs}ms: ${currentUrl}`,
-          };
-        }
+      if (total?.signal.aborted) {
+        return totalTimeoutError(total, currentUrl);
+      }
+      if (err instanceof ConnectTimeoutError) {
+        return {
+          ok: false,
+          reason: 'timeout',
+          message: `Connection timeout after ${err.timeoutMs}ms: ${currentUrl}`,
+        };
+      }
+      if (
+        controller.signal.aborted ||
+        (err instanceof Error && (err.name === 'AbortError' || err.message.includes('timeout')))
+      ) {
+        return {
+          ok: false,
+          reason: 'timeout',
+          message: `Fetch timeout after ${timeoutMs}ms: ${currentUrl}`,
+        };
       }
 
       return {
@@ -860,6 +1172,9 @@ export async function ssrfSafeFetch(
         reason: 'network_error',
         message: `Network error: ${err instanceof Error ? err.message : String(err)}`,
       };
+    } finally {
+      clearTimeout(timeoutId);
+      total?.signal.removeEventListener('abort', stopOnTotal);
     }
   }
 }

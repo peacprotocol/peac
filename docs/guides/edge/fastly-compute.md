@@ -58,7 +58,7 @@ port = 443
 
 ### 3. Configure Environment
 
-Create Config Store for runtime configuration:
+Create Config Store for runtime configuration. The worker reads lowercase keys from the `peac_config` store: `issuer_allowlist`, `bypass_paths` and the development overrides listed under Development Overrides, below. If a key is missing there, it falls back to the environment value with the upper-case name (for example `ISSUER_ALLOWLIST`).
 
 ```bash
 # Create config store
@@ -67,7 +67,7 @@ fastly config-store create --name=peac_config
 # Set configuration
 fastly config-store-entry create \
   --store-id=your-store-id \
-  --key=ISSUER_ALLOWLIST \
+  --key=issuer_allowlist \
   --value="https://issuer1.example.com,https://issuer2.example.com"
 
 fastly config-store-entry create \
@@ -137,14 +137,14 @@ fastly compute publish
 | `receipt_or_tap` | TAP or receipt accepted    | Migration period  |
 | `unsafe_no_tap`  | No TAP required (DEV ONLY) | Local development |
 
-### ISSUER_ALLOWLIST (Required)
+### issuer_allowlist (Required)
 
-Comma-separated list of trusted issuer URLs:
+Comma-separated list of trusted issuer URLs, under the key `issuer_allowlist`:
 
 ```bash
 fastly config-store-entry create \
   --store-id=your-store-id \
-  --key=ISSUER_ALLOWLIST \
+  --key=issuer_allowlist \
   --value="https://issuer1.example.com,https://issuer2.example.com"
 ```
 
@@ -217,7 +217,7 @@ Content-Type: application/problem+json
 
 ### Fail-Closed Defaults
 
-- Empty `ISSUER_ALLOWLIST` → HTTP 500
+- Empty `issuer_allowlist` → HTTP 500
 - Unknown TAP tags → HTTP 400 (reject)
 - Missing replay protection when nonce present → HTTP 401
 
@@ -235,34 +235,30 @@ Content-Type: application/problem+json
 
 ### SSRF Protection
 
-JWKS fetching includes SSRF guards:
+JWKS fetching (`@peac/jwks-cache`) applies these checks:
 
-- Block private IP ranges (10.0.0.0/8, 192.168.0.0/16, 127.0.0.1)
-- Block metadata URLs (169.254.169.254)
-- Enforce HTTPS (except localhost)
-- 5-second timeout
+- HTTPS only; IP-literal hosts (such as `169.254.169.254` or `10.0.0.1`) and `localhost` names are refused
+- Only hosts from `issuer_allowlist` are fetched, unless `unsafe_allow_any_issuer` is set (development only)
+- Ports on the WHATWG Fetch bad-port list are refused
+- Redirects are not followed
+- 5-second timeout and 1 MB size limit, both covering the whole response body
 
-### UNSAFE_DEV_MODE
+Fastly Compute resolves host names inside `fetch()`, so the package cannot check the address a host name resolves to. Keep `issuer_allowlist` to the issuers you expect.
 
-For development only. **NEVER use in production.**
+### Development Overrides
+
+For development only. **NEVER use in production.** The worker reads three overrides from `peac_config` (environment fallback: the upper-case name); each is off unless set to `true`, `1` or `yes`:
+
+- `unsafe_allow_any_issuer`: accept any issuer; keys can be fetched from any host
+- `unsafe_allow_unknown_tags`: accept unknown TAP tags
+- `unsafe_allow_no_replay`: accept nonces without a replay store
 
 ```bash
 fastly config-store-entry create \
   --store-id=your-store-id \
-  --key=MODE \
-  --value="unsafe_no_tap"
-
-fastly config-store-entry create \
-  --store-id=your-store-id \
-  --key=UNSAFE_DEV_MODE \
+  --key=unsafe_allow_any_issuer \
   --value="true"
 ```
-
-Enables:
-
-- Bypass TAP validation
-- Skip issuer allowlist
-- Detailed error messages (includes sensitive data)
 
 ## Performance
 
@@ -340,14 +336,14 @@ Configure alerts in Fastly dashboard:
 
 ### "HTTP 500: Empty issuer allowlist"
 
-**Cause:** `ISSUER_ALLOWLIST` not configured or empty in Config Store.
+**Cause:** `issuer_allowlist` not configured or empty in Config Store.
 
-**Fix:** Set `ISSUER_ALLOWLIST`:
+**Fix:** Set `issuer_allowlist`:
 
 ```bash
 fastly config-store-entry create \
   --store-id=your-store-id \
-  --key=ISSUER_ALLOWLIST \
+  --key=issuer_allowlist \
   --value="https://issuer.example.com"
 ```
 
@@ -382,9 +378,9 @@ fastly resource-link create --resource-id=your-kv-store-id --version=latest
 ## Production Checklist
 
 - [ ] `MODE` set to `tap_only` (not `unsafe_no_tap`)
-- [ ] `ISSUER_ALLOWLIST` contains trusted issuers only
+- [ ] `issuer_allowlist` contains trusted issuers only
 - [ ] KV store created and linked for replay protection
-- [ ] `UNSAFE_DEV_MODE` NOT set (or set to `"false"`)
+- [ ] `unsafe_allow_any_issuer`, `unsafe_allow_unknown_tags` and `unsafe_allow_no_replay` NOT set (or set to `false`)
 - [ ] Backends configured in `fastly.toml`
 - [ ] Log streaming configured (Datadog, Splunk, etc.)
 - [ ] Alerts configured (error rate, latency, JWKS failures)
@@ -421,7 +417,7 @@ fastly config-store create --name=peac_config
 # Set configuration
 fastly config-store-entry create \
   --store-id=your-store-id \
-  --key=ISSUER_ALLOWLIST \
+  --key=issuer_allowlist \
   --value="https://issuer.example.com"
 
 fastly config-store-entry create \

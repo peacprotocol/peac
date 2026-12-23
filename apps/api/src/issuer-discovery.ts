@@ -3,8 +3,11 @@
  *
  * Disabled by default (allowlist-first posture). Enabled via
  * PEAC_ISSUER_DISCOVERY=true. Delegates to resolveKey() from
- * @peac/jwks-cache which handles iss->jwks_uri->JWKS resolution
- * with built-in caching and HTTPS enforcement.
+ * @peac/jwks-cache, which tries <iss>/.well-known/jwks,
+ * <iss>/keys?keyID=<kid> and <iss>/.well-known/jwks.json in turn (it does
+ * not read /.well-known/peac-issuer.json), with caching and the
+ * @peac/jwks-cache fetch checks: HTTPS only, resolved addresses checked on
+ * Node.js, no redirects, size and time limits.
  *
  * Current limitations (documented honestly):
  * - No explicit concurrency semaphore (relies on Node event loop)
@@ -53,9 +56,11 @@ export interface DiscoveryError {
 /**
  * Attempt issuer discovery and JWKS key resolution via resolveKey().
  *
- * resolveKey() from @peac/jwks-cache handles the full flow:
- * iss -> /.well-known/jwks.json (discovered from issuer) -> JWKS -> kid match.
- * HTTPS-only enforcement and timeout are handled by the cache layer.
+ * resolveKey() from @peac/jwks-cache handles the full flow: it tries
+ * <iss>/.well-known/jwks, <iss>/keys?keyID=<kid> and
+ * <iss>/.well-known/jwks.json in turn and returns the key whose kid matches.
+ * The URL, address, redirect, size and time checks are applied by
+ * @peac/jwks-cache on every fetch.
  */
 export async function discoverAndResolveKey(
   iss: string,

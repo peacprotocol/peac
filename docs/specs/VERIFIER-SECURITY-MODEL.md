@@ -118,6 +118,33 @@ Algorithm: SSRF-safe fetch
 7. Return response or error
 ```
 
+### 4.4 Reference implementation notes (informative)
+
+This subsection describes what the reference packages do; it adds no
+requirement.
+
+- `ssrfSafeFetch` in `@peac/protocol` carries the key resolution,
+  pointer fetch and the `fetchIssuerConfig` / `fetchPolicyManifest`
+  discovery helpers; `@peac/jwks-cache` has its own key fetch with the
+  same address policy.
+- Both refuse a URL whose port is on the WHATWG Fetch bad-port list
+  ([Fetch Standard, port blocking](https://fetch.spec.whatwg.org/#port-blocking))
+  before step 2, on every runtime.
+- Key resolution and pointer fetch follow no redirects
+  (`VERIFIER_NETWORK.allowRedirects` is `false`), and neither does
+  `@peac/jwks-cache`. The discovery helpers follow up to three
+  redirects (`VERIFIER_LIMITS.maxRedirects`), applying steps 1 to 4 to
+  every hop, refusing https-to-http, and allowing cross-origin hops, as
+  [PEAC-ISSUER.md](PEAC-ISSUER.md) section 9.2 describes.
+- Steps 2 and 3, and connecting only to the checked addresses, happen
+  on Node.js, Bun and Deno 2. Where the runtime's `fetch()` resolves the
+  name (browsers, Deno without the Node.js built-ins, and edge runtimes,
+  including those that expose Node.js compatibility), only the URL is
+  checked; the size limit and the timeout still cover the whole
+  response body.
+- See [Resource limits](RESOURCE-LIMITS.md#where-each-check-runs-informative)
+  for the per-package detail.
+
 ## 5. Error categories
 
 Verifiers MUST categorize errors to provide actionable feedback:

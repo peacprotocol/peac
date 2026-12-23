@@ -5,10 +5,19 @@
  * - Issuer configuration discovery (/.well-known/peac-issuer.json)
  * - Policy manifest parsing (/.well-known/peac.txt)
  *
+ * Every fetch goes through ssrfSafeFetch under the verifier network policy
+ * (docs/specs/RESOURCE-LIMITS.md): HTTPS only, ports on the WHATWG Fetch
+ * bad-port list refused, resolved addresses checked where the runtime allows
+ * it (Node.js, Bun, Deno 2), and a size cap. Up to three redirects are followed
+ * (PEAC-ISSUER.md section 9.2); each hop gets the same checks as the first
+ * request, an https-to-http hop is refused, and one deadline covers the whole
+ * fetch: lookups, every hop and the body.
+ *
  * @see docs/specs/PEAC-ISSUER.md
  * @see docs/specs/PEAC-TXT.md
  */
 
+import { ISSUER_CONFIG, VERIFIER_LIMITS } from '@peac/kernel';
 import {
   PEACIssuerConfig,
   PEACPolicyManifest,
@@ -20,6 +29,73 @@ import {
   PEAC_POLICY_MAX_BYTES,
   validateRevokedKeys,
 } from '@peac/schema';
+import { withFetchDeadlines } from './_internal/fetch-deadlines.js';
+import { ssrfSafeFetch, type SSRFFetchResult } from './ssrf-safe-fetch.js';
+
+// ============================================================================
+// Network fetch
+// ============================================================================
+
+/** Limits for one discovery-document fetch. */
+interface DocumentFetchLimits {
+  /** Largest accepted response body, in bytes */
+  maxBytes: number;
+  /** Deadline for the whole fetch (lookups, every redirect hop, body), in ms */
+  timeoutMs: number;
+  /**
+   * Deadline for each connection (until the TLS handshake is done), in ms.
+   * Applies where the fetch connects by itself (Node.js, Bun, Deno 2).
+   */
+  connectTimeoutMs?: number;
+  /** Accept header value */
+  accept: string;
+}
+
+/** PEAC-ISSUER.md section 6.2: connection timeout for the issuer configuration. */
+const ISSUER_CONFIG_CONNECT_TIMEOUT_MS = 5000;
+
+/**
+ * Fetch a discovery document under the verifier network policy.
+ *
+ * Follows up to three redirects (PEAC-ISSUER.md section 9.2). Every hop is
+ * checked like the first request (scheme, port, resolved addresses), an
+ * https-to-http hop is refused, and cross-origin hops are allowed: callers
+ * check what the document says (fetchIssuerConfig requires its `issuer` to
+ * be the requested issuer).
+ *
+ * Returns the response whatever its HTTP status; the caller decides what a
+ * status means. A refused or failed fetch throws an Error that names the
+ * refusal reason (for example `private_ip`, `too_many_redirects`,
+ * `scheme_downgrade`, `timeout` or `response_too_large`).
+ */
+async function fetchDocument(
+  url: string,
+  label: string,
+  limits: DocumentFetchLimits
+): Promise<SSRFFetchResult> {
+  const options = withFetchDeadlines(
+    {
+      timeoutMs: limits.timeoutMs,
+      maxBytes: limits.maxBytes,
+      allowRedirects: true,
+      maxRedirects: VERIFIER_LIMITS.maxRedirects,
+      allowCrossOriginRedirects: true,
+      headers: { Accept: limits.accept },
+    },
+    limits.connectTimeoutMs === undefined
+      ? { totalTimeoutMs: limits.timeoutMs }
+      : { totalTimeoutMs: limits.timeoutMs, connectTimeoutMs: limits.connectTimeoutMs }
+  );
+  const result = await ssrfSafeFetch(url, options);
+  if (!result.ok) {
+    throw new Error(`${label} fetch failed (${result.reason}): ${result.message}`);
+  }
+  return result;
+}
+
+function isSuccessStatus(status: number): boolean {
+  return status >= 200 && status < 300;
+}
 
 // ============================================================================
 // Issuer Configuration (/.well-known/peac-issuer.json)
@@ -137,6 +213,13 @@ export function parseIssuerConfig(json: string | object): PEACIssuerConfig {
 /**
  * Fetch PEAC issuer configuration from an issuer URL
  *
+ * The fetch applies the verifier network policy (see the module comment),
+ * with the issuer-config limits: 64 KiB (`ISSUER_CONFIG.maxBytes`) and
+ * 10,000 ms (`ISSUER_CONFIG.fetchTimeoutMs`) for the whole fetch, redirects
+ * included, and 5,000 ms to establish each connection on Node.js, Bun and Deno 2
+ * (PEAC-ISSUER.md section 6.2). After any redirect, the config's `issuer`
+ * must still be the requested issuer.
+ *
  * @param issuerUrl - Issuer URL (https://)
  * @returns Parsed issuer configuration
  * @throws Error if fetch or validation fails
@@ -151,17 +234,18 @@ export async function fetchIssuerConfig(issuerUrl: string): Promise<PEACIssuerCo
   const configUrl = `${baseUrl}${PEAC_ISSUER_CONFIG_PATH}`;
 
   try {
-    const resp = await fetch(configUrl, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(10000),
+    const resp = await fetchDocument(configUrl, 'Issuer config', {
+      maxBytes: PEAC_ISSUER_CONFIG_MAX_BYTES,
+      timeoutMs: ISSUER_CONFIG.fetchTimeoutMs,
+      connectTimeoutMs: ISSUER_CONFIG_CONNECT_TIMEOUT_MS,
+      accept: 'application/json',
     });
 
-    if (!resp.ok) {
+    if (!isSuccessStatus(resp.status)) {
       throw new Error(`Issuer config fetch failed: ${resp.status}`);
     }
 
-    const text = await resp.text();
-    const config = parseIssuerConfig(text);
+    const config = parseIssuerConfig(resp.body);
 
     // Verify issuer matches
     const normalizedExpected = baseUrl.replace(/\/$/, '');
@@ -338,15 +422,27 @@ function parseSimpleYaml(text: string): Record<string, unknown> {
   return result;
 }
 
+/** Limits for a peac.txt fetch: 256 KiB (`POLICY.maxBytes`) and 5,000 ms. */
+const POLICY_FETCH_LIMITS: DocumentFetchLimits = {
+  maxBytes: PEAC_POLICY_MAX_BYTES,
+  timeoutMs: VERIFIER_LIMITS.fetchTimeoutMs,
+  accept: 'text/plain, application/json',
+};
+
 /**
  * Fetch PEAC policy manifest from a domain
+ *
+ * Each fetch (primary location, then the fallback on a 404) applies the
+ * verifier network policy (see the module comment), with the peac.txt limits:
+ * 256 KiB (`POLICY.maxBytes`) and 5,000 ms (`VERIFIER_LIMITS.fetchTimeoutMs`)
+ * for the whole fetch, redirects included.
  *
  * @param baseUrl - Base URL (https://example.com)
  * @returns Parsed policy manifest
  * @throws Error if fetch or validation fails
  */
 export async function fetchPolicyManifest(baseUrl: string): Promise<PEACPolicyManifest> {
-  if (!baseUrl.startsWith('https://') && !baseUrl.startsWith('http://localhost')) {
+  if (!baseUrl.startsWith('https://')) {
     throw new Error('Base URL must be https://');
   }
 
@@ -356,28 +452,18 @@ export async function fetchPolicyManifest(baseUrl: string): Promise<PEACPolicyMa
 
   // Try primary location first
   try {
-    const resp = await fetch(primaryUrl, {
-      headers: { Accept: 'text/plain, application/json' },
-      signal: AbortSignal.timeout(5000),
-    });
+    const resp = await fetchDocument(primaryUrl, 'Policy manifest', POLICY_FETCH_LIMITS);
 
-    if (resp.ok) {
-      const text = await resp.text();
-      const contentType = resp.headers.get('content-type') || undefined;
-      return parsePolicyManifest(text, contentType);
+    if (isSuccessStatus(resp.status)) {
+      return parsePolicyManifest(resp.body, resp.contentType || undefined);
     }
 
     // If 404, try fallback
     if (resp.status === 404) {
-      const fallbackResp = await fetch(fallbackUrl, {
-        headers: { Accept: 'text/plain, application/json' },
-        signal: AbortSignal.timeout(5000),
-      });
+      const fallbackResp = await fetchDocument(fallbackUrl, 'Policy manifest', POLICY_FETCH_LIMITS);
 
-      if (fallbackResp.ok) {
-        const text = await fallbackResp.text();
-        const contentType = fallbackResp.headers.get('content-type') || undefined;
-        return parsePolicyManifest(text, contentType);
+      if (isSuccessStatus(fallbackResp.status)) {
+        return parsePolicyManifest(fallbackResp.body, fallbackResp.contentType || undefined);
       }
 
       throw new Error('Policy manifest not found at primary or fallback location');
@@ -475,7 +561,9 @@ export function parseDiscovery(text: string): PEACDiscovery {
  * release.
  *
  * Fetch and parse PEAC discovery from an issuer URL. Retained only for
- * backward compatibility with callers that have not yet migrated.
+ * backward compatibility with callers that have not yet migrated. The fetch
+ * applies the verifier network policy with the peac.txt limits, as
+ * `fetchPolicyManifest` does.
  */
 export async function fetchDiscovery(issuerUrl: string): Promise<PEACDiscovery> {
   if (!issuerUrl.startsWith('https://')) {
@@ -485,17 +573,16 @@ export async function fetchDiscovery(issuerUrl: string): Promise<PEACDiscovery> 
   const discoveryUrl = `${issuerUrl}/.well-known/peac.txt`;
 
   try {
-    const resp = await fetch(discoveryUrl, {
-      headers: { Accept: 'text/plain' },
-      signal: AbortSignal.timeout(5000),
+    const resp = await fetchDocument(discoveryUrl, 'Discovery', {
+      ...POLICY_FETCH_LIMITS,
+      accept: 'text/plain',
     });
 
-    if (!resp.ok) {
+    if (!isSuccessStatus(resp.status)) {
       throw new Error(`Discovery fetch failed: ${resp.status}`);
     }
 
-    const text = await resp.text();
-    return parseDiscovery(text);
+    return parseDiscovery(resp.body);
   } catch (err) {
     throw new Error(
       `Failed to fetch discovery from ${issuerUrl}: ${

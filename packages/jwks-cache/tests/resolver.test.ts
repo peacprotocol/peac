@@ -1,48 +1,53 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createResolver } from '../src/resolver.js';
 import { InMemoryCache } from '../src/cache.js';
+import { startHttpServer, stubDns, type TestServer } from './helpers/network.js';
 
 // RFC 8037 appendix A -- valid Ed25519 public key (32 bytes base64url)
 const TEST_ED25519_X = '11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo';
 
 describe('createResolver singleflight', () => {
-  let fetchCallCount: number;
-  const originalFetch = globalThis.fetch;
+  let server: TestServer;
+  let issuer: string;
 
-  beforeEach(() => {
-    fetchCallCount = 0;
-    globalThis.fetch = vi.fn(async () => {
-      fetchCallCount++;
+  beforeEach(async () => {
+    // Loopback key server; every path returns the same key set
+    server = await startHttpServer((_req, res) => {
       // Simulate network delay so both calls overlap
-      await new Promise((r) => setTimeout(r, 50));
-      return new Response(
-        JSON.stringify({
-          keys: [{ kty: 'OKP', crv: 'Ed25519', x: TEST_ED25519_X, kid: 'test-kid' }],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }) as typeof fetch;
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            keys: [{ kty: 'OKP', crv: 'Ed25519', x: TEST_ED25519_X, kid: 'test-kid' }],
+          })
+        );
+      }, 50);
+    });
+    issuer = `http://localhost:${server.port}`;
+    stubDns({ localhost: ['127.0.0.1'] });
   });
 
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
   });
 
   it('coalesces concurrent resolves into one fetch', async () => {
     const resolver = createResolver({
+      allowLocalhost: true,
       isAllowedHost: () => true,
     });
 
     // Fire two concurrent resolves for the same issuer+kid.
-    // The resolver tries 3 discovery paths sequentially; the mock returns 200
+    // The resolver tries 3 discovery paths sequentially; the server returns 200
     // for all URLs, so path 1 (/.well-known/jwks) succeeds on the first fetch.
     // Singleflight dedup ensures only one resolveKey executes.
     const results = await Promise.allSettled([
-      resolver('https://issuer.example.com', 'test-kid'),
-      resolver('https://issuer.example.com', 'test-kid'),
+      resolver(issuer, 'test-kid'),
+      resolver(issuer, 'test-kid'),
     ]);
 
-    expect(fetchCallCount).toBe(1);
+    expect(server.paths.length).toBe(1);
 
     // Both should resolve to the same outcome
     expect(results[0].status).toBe(results[1].status);
@@ -51,16 +56,14 @@ describe('createResolver singleflight', () => {
 
   it('allows independent resolves for different keys', async () => {
     const resolver = createResolver({
+      allowLocalhost: true,
       isAllowedHost: () => true,
     });
 
-    await Promise.allSettled([
-      resolver('https://issuer.example.com', 'kid-a'),
-      resolver('https://issuer.example.com', 'kid-b'),
-    ]);
+    await Promise.allSettled([resolver(issuer, 'kid-a'), resolver(issuer, 'kid-b')]);
 
     // Different keys should NOT be coalesced -- each gets its own resolve
-    expect(fetchCallCount).toBeGreaterThan(1);
+    expect(server.paths.length).toBeGreaterThan(1);
   });
 });
 

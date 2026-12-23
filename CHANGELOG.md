@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `@peac/adapter-x402`: `readSettlementOutcome()` reports whether a settlement
+  response is settled, pending, failed, unsettled, or malformed, and keeps the
+  transaction and network of a pending settlement.
+
+### Changed
+
+- `@peac/protocol`: `fetchIssuerConfig`, `fetchPolicyManifest` and the
+  deprecated `fetchDiscovery` follow at most three redirects, checking every
+  hop as they check the first request and refusing https-to-http, and cap the
+  response body (64 KiB for the issuer configuration, 256 KiB for `peac.txt`).
+  One deadline covers each whole fetch, name lookups and redirects included
+  (10,000 ms for the issuer configuration, 5,000 ms for `peac.txt`), and the
+  issuer-configuration fetch also allows 5,000 ms to establish each
+  connection. On Node.js they connect directly to the checked addresses, so
+  proxy settings and a global fetch dispatcher do not apply to them.
+  `fetchPolicyManifest` no longer accepts `http://localhost` base URLs. A
+  refused fetch throws an `Error` whose message names the reason.
+- `@peac/protocol`: `ssrfSafeFetch` and `getSSRFCapabilities` detect the
+  runtime as `@peac/jwks-cache` does. Node.js, Bun and Deno 2 use the address
+  checks, also when other code defines a `Deno` or `EdgeRuntime` global;
+  Cloudflare Workers (also with Node.js compatibility), Vercel Edge and Deno
+  without `process.getBuiltinModule` use `fetch()`. `getSSRFCapabilities()`
+  reports `bun`, `cloudflare-workers`, `edge-generic` or `deno` there instead
+  of `node`; on Deno 2 it reports `node`, as before.
+- `@peac/jwks-cache`: a key-set response whose body is cut off before it is
+  complete now fails that fetch with `E_JWKS_FETCH_FAILED` (0.16.5 reported
+  `E_ALL_PATHS_FAILED`), so, like other transient fetch failures, it can be
+  answered with a stale cached key when `allowStale` is set.
+- `@peac/protocol`: `ssrfSafeFetch`, and the key and discovery fetches that use
+  it, refuse a URL or a redirect target that contains a user name or password
+  (reason `invalid_url`).
+- `@peac/protocol`, `@peac/jwks-cache`: on Node.js, Bun and Deno 2, key and
+  discovery fetches ask for an uncompressed response and cannot read one that is
+  compressed anyway.
+
 ### Fixed
 
 - `@peac/protocol`: `issue()` and `issueWire02()` accept the optional `actor` and
@@ -59,12 +96,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `audience` is supplied, the text and the new optional output field
   `not_evaluated` state that it was not evaluated. The overall result and the
   error codes are unchanged.
+- `@peac/jwks-cache`: key fetching works on Cloudflare Workers. Requests used
+  a redirect setting that Workers rejects; redirects are now returned and
+  refused by the package, as on Node.js.
+- `@peac/protocol`, `@peac/jwks-cache`: key and discovery fetches refuse a URL
+  whose port is on the WHATWG Fetch bad-port list before any name lookup, so
+  the result is the same on every runtime. `ssrfSafeFetch` reports this with
+  its existing `invalid_url` reason and `@peac/jwks-cache` with
+  `E_SSRF_BLOCKED`.
+- The reference API's issuer-health probe fetches the issuer configuration and
+  JWKS through the `@peac/protocol` fetch, with resolved-address checks, no
+  redirects, and a 64 KiB size cap and 5,000 ms timeout on each response.
+- `@peac/protocol`: `resolveJWKS` refuses an issuer configuration or JWKS
+  response whose HTTP status is not 2xx, before parsing it
+  (`E_VERIFY_ISSUER_CONFIG_MISSING` or `E_VERIFY_KEY_FETCH_FAILED`).
+- `@peac/protocol`: once the host name is resolved, key, pointer and discovery
+  fetches end at their deadline on Node.js, Bun and Deno. Bun does not report
+  when a request's connection is made, so there the 5,000 ms
+  issuer-configuration connection deadline applies to one TLS connection opened
+  and closed before the request, and the request then uses the address that
+  connection reached.
+- Docs: the edge deployment guides name the settings the workers read
+  (`UNSAFE_ALLOW_ANY_ISSUER` and the other `UNSAFE_*` overrides, `PMUSER_`
+  variables on Akamai, lowercase store keys on Fastly), the reference API
+  comments and `docs/specs/RESOURCE-LIMITS.md` describe its key resolution
+  path, and a private-network setting that no package reads is no longer
+  documented.
 
-### Added
+### Security
 
-- `@peac/adapter-x402`: `readSettlementOutcome()` reports whether a settlement
-  response is settled, pending, failed, unsettled, or malformed, and keeps the
-  transaction and network of a pending settlement.
+- `@peac/jwks-cache`: key fetching now applies the same address, size and time
+  limits as the core network layer. The package description and README state
+  what each key fetch checks and how that differs on edge runtimes. On Node.js,
+  key fetches connect directly to the checked addresses, so proxy settings, a
+  global fetch dispatcher and a replaced `globalThis.fetch` do not apply to
+  them.
+- `@peac/protocol`: the fetch timeout covers the whole response.
+- `@peac/protocol`: the discovery helpers `fetchIssuerConfig`,
+  `fetchPolicyManifest` and `fetchDiscovery` fetch through `ssrfSafeFetch`, with
+  the same URL, port and address checks as key resolution on every hop.
+  `docs/specs/RESOURCE-LIMITS.md` and the package READMEs state what each fetch
+  checks on Node.js, Bun and Deno 2 and on edge runtimes.
+- `@peac/protocol`, `@peac/jwks-cache`: on Deno 2 (with
+  `process.getBuiltinModule`), key and discovery fetches check every resolved
+  address before connecting, as on Node.js and Bun.
 
 ## [0.16.5] - 2026-10-24
 

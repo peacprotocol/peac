@@ -6,10 +6,14 @@
  *
  * Supports two modes:
  * - public_key provided: verify directly (no JWKS fetch, no SSRF)
- * - public_key omitted: resolve key from allowlisted issuers via JWKS
+ * - public_key omitted: resolve the key of an allowlisted issuer with
+ *   @peac/jwks-cache resolveKey(), which tries <iss>/.well-known/jwks,
+ *   <iss>/keys?keyID=<kid> and <iss>/.well-known/jwks.json in turn
  *
- * Issuer discovery (opt-in via PEAC_ISSUER_DISCOVERY=true): if issuer is not
- * in the allowlist, fetch /.well-known/peac-issuer.json -> jwks_uri -> JWKS.
+ * Issuer discovery (opt-in via PEAC_ISSUER_DISCOVERY=true): if the issuer is
+ * not in the allowlist, its key is resolved the same way (see
+ * issuer-discovery.ts). Neither path reads /.well-known/peac-issuer.json; the
+ * peac-issuer.json URL in error details names the discovery document only.
  */
 
 import type { Context } from 'hono';

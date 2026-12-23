@@ -1,7 +1,9 @@
 /**
  * @peac/jwks-cache
  *
- * Edge-safe JWKS fetch and cache with SSRF protection.
+ * JWKS key resolution and caching. Key fetches apply URL checks, a
+ * resolved-address check where the runtime allows it (Node.js, Bun, Deno 2), a
+ * streamed size limit and a deadline that covers the whole response.
  */
 
 // Types

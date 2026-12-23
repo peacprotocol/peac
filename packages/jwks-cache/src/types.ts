@@ -1,5 +1,5 @@
 /**
- * @peac/jwks-cache - Edge-safe JWKS types
+ * @peac/jwks-cache - JWKS types
  */
 
 import type { SignatureVerifier } from '@peac/http-signatures';
@@ -78,15 +78,27 @@ export interface ResolverOptions {
   maxTtlSeconds?: number;
   /** Min TTL in seconds (defaults to 60) */
   minTtlSeconds?: number;
-  /** Fetch timeout in ms (defaults to 5000) */
+  /**
+   * Deadline for each key fetch in ms (defaults to 5000). Covers name
+   * resolution, connection, response headers and the whole body.
+   */
   timeoutMs?: number;
-  /** Max response size in bytes (defaults to 1MB) */
+  /**
+   * Max response body size in bytes (defaults to 1MB). The body is read as a
+   * stream and the fetch stops as soon as it passes this size.
+   */
   maxResponseBytes?: number;
   /** Max keys in JWKS (defaults to 100) */
   maxKeys?: number;
-  /** Optional allowlist callback for enterprise deployments */
+  /**
+   * Optional host allowlist. Recommended on edge runtimes, where the resolved
+   * address of a host cannot be checked by this package.
+   */
   isAllowedHost?: (host: string) => boolean;
-  /** Allow localhost in dev mode (defaults to false) */
+  /**
+   * Allow localhost in dev mode (defaults to false). Permits plain HTTP and
+   * loopback answers for localhost names only.
+   */
   allowLocalhost?: boolean;
   /**
    * Allow serving stale cached keys when fetch fails (default: false).

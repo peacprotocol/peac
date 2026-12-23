@@ -1,0 +1,164 @@
+{
+  "description": "How key and discovery fetches in @peac/protocol and @peac/jwks-cache pick their transport from the runtime globals. `address` resolves the host name, checks every address in the answer and connects only to those addresses; `fetch` uses the runtime's fetch(). `runtime` is what getSSRFCapabilities() in @peac/protocol reports. The globals are modelled: `\"getBuiltinModule\": true` stands for a process.getBuiltinModule function; every other value is used as given.",
+  "cases": [
+    {
+      "name": "Node.js with process.getBuiltinModule (20.16+, 22.3+)",
+      "globals": {
+        "process": { "versions": { "node": "24.0.0" }, "getBuiltinModule": true },
+        "navigator": { "userAgent": "Node.js/24" }
+      },
+      "runtime": "node",
+      "transport": "address"
+    },
+    {
+      "name": "Node.js without process.getBuiltinModule (before 20.16 and 22.3)",
+      "globals": { "process": { "versions": { "node": "20.10.0" } } },
+      "runtime": "node",
+      "transport": "address"
+    },
+    {
+      "name": "Node.js with Workers-style globals defined by other code",
+      "globals": {
+        "process": { "versions": { "node": "24.0.0" }, "getBuiltinModule": true },
+        "HTMLRewriter": {},
+        "caches": {}
+      },
+      "runtime": "node",
+      "transport": "address"
+    },
+    {
+      "name": "Node.js with a Deno global defined by other code",
+      "globals": {
+        "process": { "versions": { "node": "24.0.0" }, "getBuiltinModule": true },
+        "Deno": { "version": { "deno": "2.0.0" } }
+      },
+      "runtime": "node",
+      "transport": "address"
+    },
+    {
+      "name": "Node.js with an EdgeRuntime global defined by other code",
+      "globals": {
+        "process": { "versions": { "node": "24.0.0" }, "getBuiltinModule": true },
+        "EdgeRuntime": "edge-runtime"
+      },
+      "runtime": "node",
+      "transport": "address"
+    },
+    {
+      "name": "Node.js with Deno and EdgeRuntime globals defined by other code",
+      "globals": {
+        "process": { "versions": { "node": "24.0.0" }, "getBuiltinModule": true },
+        "Deno": { "version": { "deno": "2.0.0" } },
+        "EdgeRuntime": "edge-runtime"
+      },
+      "runtime": "node",
+      "transport": "address"
+    },
+    {
+      "name": "Bun (also defines Workers-style globals)",
+      "globals": {
+        "process": { "versions": { "node": "24.3.0", "bun": "1.3.14" }, "getBuiltinModule": true },
+        "navigator": { "userAgent": "Bun/1.3.14" },
+        "HTMLRewriter": {},
+        "caches": {}
+      },
+      "runtime": "bun",
+      "transport": "address"
+    },
+    {
+      "name": "Bun without process.getBuiltinModule",
+      "globals": {
+        "process": { "versions": { "node": "22.0.0", "bun": "1.2.0" } },
+        "HTMLRewriter": {},
+        "caches": {}
+      },
+      "runtime": "bun",
+      "transport": "address"
+    },
+    {
+      "name": "Deno 2 with the Node.js built-ins",
+      "globals": {
+        "process": { "versions": { "node": "26.5.1" }, "getBuiltinModule": true },
+        "Deno": { "version": { "deno": "2.9.8" } },
+        "navigator": { "userAgent": "Deno/2.9.8" }
+      },
+      "runtime": "node",
+      "transport": "address"
+    },
+    {
+      "name": "Deno without process.getBuiltinModule",
+      "globals": {
+        "process": { "versions": { "node": "20.11.1" } },
+        "Deno": { "version": { "deno": "2.0.0" } }
+      },
+      "runtime": "deno",
+      "transport": "fetch"
+    },
+    {
+      "name": "Deno without a process global",
+      "globals": { "Deno": { "version": { "deno": "1.46.0" } } },
+      "runtime": "deno",
+      "transport": "fetch"
+    },
+    {
+      "name": "Cloudflare Workers",
+      "globals": {
+        "navigator": { "userAgent": "Cloudflare-Workers" },
+        "HTMLRewriter": {},
+        "caches": {}
+      },
+      "runtime": "cloudflare-workers",
+      "transport": "fetch"
+    },
+    {
+      "name": "Cloudflare Workers with nodejs_compat",
+      "globals": {
+        "process": { "versions": { "node": "22.0.0" }, "getBuiltinModule": true },
+        "navigator": { "userAgent": "Cloudflare-Workers" },
+        "HTMLRewriter": {},
+        "caches": {}
+      },
+      "runtime": "cloudflare-workers",
+      "transport": "fetch"
+    },
+    {
+      "name": "Vercel and Next.js Edge",
+      "globals": { "EdgeRuntime": "edge-runtime", "process": { "env": {} } },
+      "runtime": "edge-generic",
+      "transport": "fetch"
+    },
+    {
+      "name": "Vercel and Next.js Edge with process.versions.node",
+      "globals": { "EdgeRuntime": "edge-runtime", "process": { "versions": { "node": "20.0.0" } } },
+      "runtime": "edge-generic",
+      "transport": "fetch"
+    },
+    {
+      "name": "Workers-style globals without a user agent",
+      "globals": { "HTMLRewriter": {}, "caches": {} },
+      "runtime": "cloudflare-workers",
+      "transport": "fetch"
+    },
+    {
+      "name": "Browser",
+      "globals": { "window": {}, "document": {}, "navigator": { "userAgent": "Mozilla/5.0" } },
+      "runtime": "browser",
+      "transport": "fetch"
+    },
+    {
+      "name": "Other runtime",
+      "globals": {},
+      "runtime": "edge-generic",
+      "transport": "fetch"
+    },
+    {
+      "name": "Node.js with navigator.userAgent set to Cloudflare-Workers (documented limit)",
+      "globals": {
+        "process": { "versions": { "node": "24.0.0" }, "getBuiltinModule": true },
+        "navigator": { "userAgent": "Cloudflare-Workers" }
+      },
+      "runtime": "cloudflare-workers",
+      "transport": "fetch"
+    }
+  ]
+}
