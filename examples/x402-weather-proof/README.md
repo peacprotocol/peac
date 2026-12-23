@@ -14,7 +14,7 @@ Demonstrates x402 offer/receipt verification and PEAC record generation using `@
 
 `acceptIndex` is outside the x402 signed payload (envelope field). It can be modified in transit without invalidating the signature.
 
-**PEAC strategy:** Treat `acceptIndex` as a hint only. Verifiers MUST compare `accepts[acceptIndex]` terms against signed payload fields and reject on mismatch.
+**PEAC handling:** Treat `acceptIndex` as a hint only. Verifiers MUST compare `accepts[acceptIndex]` terms against signed payload fields and reject on mismatch.
 
 ## Run
 
@@ -75,10 +75,8 @@ x402 (payment handshake)
 @peac/adapter-x402 (verification + normalization)
         |
         v
-PEAC Record (evidence layer)
+PEAC Record
         |
         v
 Audit / Dispute / Compliance workflows
 ```
-
-x402 generates receipts. PEAC makes them verifiable, auditable, and composable.

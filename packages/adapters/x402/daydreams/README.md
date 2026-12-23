@@ -6,9 +6,7 @@ Maps Daydreams AI inference events to PaymentEvidence using the PEIP-AI/inferenc
 
 ## Installation
 
-```bash
-pnpm add @peac/adapter-x402-daydreams
-```
+`@peac/adapter-x402-daydreams` is not published from this repository; build it from source here with `pnpm --filter "@peac/adapter-x402-daydreams..." build`. npm has earlier versions: 0.9.31 (`latest`) and 0.10.0 (`next`).
 
 ## Usage
 

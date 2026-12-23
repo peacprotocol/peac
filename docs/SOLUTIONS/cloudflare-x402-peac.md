@@ -1,8 +1,8 @@
 # Cloudflare composition: policy + x402 terms + PEAC binding
 
-> **Outcome:** A site delivered by Cloudflare advertises x402 PR-1986 `terms` in four representations and binds them (alongside its `peac-policy/0.1` document) into PEAC interaction records that any consumer can verify offline.
+> **Outcome:** A site delivered by Cloudflare advertises a proposed `terms` shape (x402 PR #1986, closed without merging) in four representations and issues PEAC interaction records that carry the digest of its `peac-policy/0.1` document. Any consumer can verify a record offline and compare the terms digest in the same step.
 >
-> **Audience:** Operator of a Cloudflare-fronted API or content service that wants to compose with x402 PR-1986 terms and AI Crawl Control without taking a dependency on any single provider.
+> **Audience:** Operator of a Cloudflare-fronted API or content service that wants to compose with the proposed `terms` shape and AI Crawl Control without taking a dependency on any single provider.
 >
 > **Time:** About 5 minutes from a clean clone using the runnable demo; longer for a real Cloudflare deployment.
 
@@ -14,7 +14,7 @@ The Cloudflare ecosystem operationalises three adjacent surfaces:
 - **AI Crawl Control** controls who reaches what; Cloudflare has also announced (waitlist, 2026-07-01) letting operators charge for Cloudflare-protected web pages, datasets, APIs, or MCP tools, with settlement over x402 in stablecoins.
 - **x402 SDKs** wire payment rails into agent flows.
 
-None of these produce a verifiable record of what was surfaced and bound. PEAC fills that gap as the records layer: it binds the policy and terms a publisher exposes and emits portable signed records that survive organizational boundaries.
+PEAC issues portable signed records that survive organizational boundaries. The signed record carries the policy digest; the terms digest is compared at verification. x402's signed offers and receipts stay authoritative for the payment.
 
 ## What you'll use
 
@@ -38,7 +38,7 @@ Prerequisites: Node 22+, pnpm 8+, a Cloudflare account if you intend to deploy. 
 
 ### 1. Author the policy and terms
 
-Author the `peac-policy/0.1` source document and the four x402 PR-1986 representations (`uri`, `markdown`, `plaintext`, `json`). The runnable example under [`examples/cf-policy-x402-terms/`](../../examples/cf-policy-x402-terms/) is the canonical template.
+Author the `peac-policy/0.1` source document and the four representations proposed in x402 PR #1986 (`uri`, `markdown`, `plaintext`, `json`). The runnable example under [`examples/cf-policy-x402-terms/`](../../examples/cf-policy-x402-terms/) is the canonical template.
 
 ### 2. Compute and bind the policy digest
 
@@ -46,7 +46,7 @@ Compute the JCS+SHA-256 digest of the policy document and bind it into the issue
 
 ### 3. Compute per-representation terms digests
 
-For each of the four x402 `terms` representations the publisher exposes, compute the corresponding digest with `computeX402TermsDigest`. Each representation envelope is its own binding identity.
+For each of the four `terms` representations the publisher exposes, compute the corresponding digest with `computeX402TermsDigest`. Each representation envelope is its own binding identity.
 
 ```ts
 import { computeX402TermsDigest } from '@peac/adapter-x402';
@@ -70,9 +70,9 @@ const uriDigest = await computeX402TermsDigest({
 
 When Cloudflare serves the markdown representation via `Accept: text/markdown`, the bytes returned are the binding identity. The PEAC binding still applies: the consumer hashes the bytes it received and compares against the publisher digest. Cloudflare's `vary: accept` and `content-signal` headers are observable inputs the consumer MAY also project into a PEAC record via `@peac/mappings-content-signals`.
 
-### 5. Compose with x402 PR-1986
+### 5. Compose with the proposed `terms` shape
 
-x402 PR-1986 advertises the `terms` field but does not define consent or binding. PEAC adds a portable binding record: the same publisher who advertises the terms can issue PEAC records that bind the digest and record what was surfaced. See the upstream comment trail on [x402 PR #1986](https://github.com/x402-foundation/x402/pull/1986) for the alignment.
+x402 PR #1986 proposed a `terms` extension. It was closed without merging on December 2, 2026, and did not define consent or binding. The signed record carries the policy digest. The terms digest is compared at verification and reported in `bindings.terms`. See the upstream comment trail on [x402 PR #1986](https://github.com/x402-foundation/x402/pull/1986).
 
 ### 6. Verify offline
 
@@ -113,6 +113,6 @@ The verifier never performs network I/O on the URI representation. If the consum
 ## What this recipe does NOT do
 
 - Does not replace Cloudflare AI Crawl Control. PEAC records what was bound and verified; AI Crawl Control records who reached it.
-- Does not replace the x402 payment rail. PEAC records the terms binding; x402 handles the payment.
+- Does not replace the x402 payment rail. PEAC compares the terms digest at verification; x402 handles the payment.
 - Does not perform network I/O from the binding layer. Callers fetch under their own SSRF / redirect / timeout policy.
 - Does not stamp `terms` digests into the emitted receipt or envelope. The digest is verifier-report-only; see [DOCUMENT-BINDING.md](../specs/DOCUMENT-BINDING.md) §6.

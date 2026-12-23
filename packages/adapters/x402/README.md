@@ -10,7 +10,7 @@ pnpm add @peac/adapter-x402
 
 ## What It Does
 
-`@peac/adapter-x402` is a Layer 4 adapter that verifies x402 offer and receipt artifacts, extracts receipt data from HTTP response headers, and maps the results into canonical PEAC interaction records. It implements a verification-first architecture with layered checks: wire validation, term-matching (including the `scheme` identifier), offer-receipt consistency, and opt-in cryptographic verification. The adapter reads both PEAC-Receipt and upstream x402 response headers (v1 and v2) with priority-based fallback.
+`@peac/adapter-x402` is a Layer 4 adapter that verifies x402 offer and receipt artifacts, extracts receipt data from HTTP response headers, and maps the results into canonical PEAC interaction records. It implements a verification-first architecture with layered checks: wire validation, term-matching (including the `scheme` identifier), and offer-receipt consistency. The adapter does not check signatures: check them with x402's own package (`@x402/extensions`) and pass the result in (`cryptoVerified`, `cryptoResult`). The adapter reads both PEAC-Receipt and upstream x402 response headers (v1 and v2) with priority-based fallback.
 
 ## Scheme scope
 
@@ -79,10 +79,12 @@ if (artifact) {
 ```typescript
 import { fromOfferResponse, X402CarrierAdapter } from '@peac/adapter-x402';
 
-// Extract from an x402 402 response (offer)
-const extraction = fromOfferResponse(response);
-console.log('Carriers:', extraction.receipts);
-console.log('Transport:', extraction.meta.transport);
+// Extract from x402 response headers; returns null when no known header is present
+const extraction = fromOfferResponse(responseHeaders);
+if (extraction) {
+  console.log('Carriers:', extraction.receipts);
+  console.log('Transport:', extraction.meta.transport);
+}
 
 // Or use the CarrierAdapter interface
 const adapter = new X402CarrierAdapter();
@@ -112,8 +114,8 @@ const record = toPeacRecord(challenge, settlementResponse);
 If you are building an AI agent that makes paid API calls via x402:
 
 - Use `extractReceiptArtifactFromHeaders()` to capture receipt evidence from HTTP responses
-- Use `verifyOffer()` and `verifyReceipt()` to validate x402 artifacts before accepting them
-- Use `toPeacRecord()` to map verified x402 flows into signed PEAC interaction records
+- Use `verifyOffer()` and `verifyReceipt()` to check the structure and terms of x402 artifacts before accepting them; check the signatures separately
+- Use `toPeacRecord()` to map checked x402 flows into PEAC interaction records. It returns an unsigned object; signing is a separate `issue()` call from `@peac/protocol`
 - See the [llms.txt](https://github.com/peacprotocol/peac/blob/main/llms.txt) for a concise protocol overview
 
 ## License

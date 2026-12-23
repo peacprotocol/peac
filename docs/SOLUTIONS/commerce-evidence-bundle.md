@@ -34,44 +34,133 @@ Prerequisites: Node 22+, pnpm 8+. The shipped conformance fixtures cover positiv
    pnpm add @peac/adapter-core @peac/adapter-x402 @peac/mappings-acp @peac/mappings-paymentauth @peac/protocol @peac/crypto @peac/audit
    ```
 
-2. Map each rail's observation into a PEAC record. Each mapper preserves the upstream artifact verbatim under `upstream_artifact` and labels the observed state with the rail's own closed enum:
+2. Map each rail's observation, then issue one signed record per observation. The ACP and MPP mappers keep the upstream artifact verbatim under `upstream_artifact`; the x402 mapper keeps the header value under `raw_value`. The inputs below are example values. The blocks on this page run in order as one TypeScript module:
 
    ```typescript
-   import { fromX402SettlementObservation } from '@peac/adapter-x402';
-   import { fromACPDelegatedPaymentObservation } from '@peac/mappings-acp';
-   import { fromMPPSettlement } from '@peac/mappings-paymentauth';
+   import {
+     extractSettlementProofFromHeaders,
+     fromX402SettlementObservation,
+   } from '@peac/adapter-x402';
+   import { generateKeypair } from '@peac/crypto';
+   import {
+     fromACPDelegatedPaymentObservation,
+     type ACPDelegatedPaymentObservation,
+   } from '@peac/mappings-acp';
+   import { fromMPPSettlement, type MPPSettlementInput } from '@peac/mappings-paymentauth';
    import { issue } from '@peac/protocol';
 
-   const x402Claims = fromX402SettlementObservation(x402Response, {
-     issuer: 'https://commerce.example.com',
-   });
-   const acpClaims = fromACPDelegatedPaymentObservation(acpEvent, {
-     issuer: 'https://commerce.example.com',
-   });
-   const mppClaims = fromMPPSettlement(mppSettlementArtifact, {
-     issuer: 'https://commerce.example.com',
+   // x402: the response headers, and the entry of the `accepts` list that was paid.
+   const x402ResponseHeaders = {
+     'PAYMENT-RESPONSE':
+       'eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6IjB4MTIzNDU2Nzg5MGFiY2RlZjEyMzQ1Njc4OTBhYmNkZWYxMjM0NTY3ODkwYWJjZGVmMTIzNDU2Nzg5MGFiY2RlZiIsIm5ldHdvcmsiOiJlaXAxNTU6ODQ1MzIiLCJwYXllciI6IjB4ODU3YjA2NTE5RTkxZTNBNTQ1Mzg3OTFiRGJiMEUyMjM3M2UzNmI2NiJ9',
+   };
+   const accepted = {
+     scheme: 'exact',
+     network: 'eip155:84532',
+     asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+     amount: '10000', // 0.01 USDC (6 decimals)
+   };
+
+   // `PAYMENT-RESPONSE` is Base64-encoded JSON. Check that it says `success: true`
+   // and names a transaction before you record a settlement.
+   const proof = extractSettlementProofFromHeaders(x402ResponseHeaders).find(
+     (p) => p.source === 'PAYMENT-RESPONSE'
+   );
+   if (!proof) throw new Error('no x402 settlement response');
+   const settlement = JSON.parse(Buffer.from(proof.raw_value, 'base64').toString('utf8'));
+   if (settlement.success !== true || !settlement.transaction) {
+     throw new Error('x402 payment is not settled');
+   }
+
+   const x402Payment = fromX402SettlementObservation({
+     proof,
+     scheme: accepted.scheme,
+     network: accepted.network,
+     asset: accepted.asset,
+     currency: 'USDC',
+     amount_minor: accepted.amount,
+     env: 'test',
    });
 
-   const x402Jws = await issue(x402Claims, privateKey);
-   const acpJws = await issue(acpClaims, privateKey);
-   const mppJws = await issue(mppClaims, privateKey);
+   // ACP: the upstream artifact attests an authorization, not a settlement.
+   const acpObservation: ACPDelegatedPaymentObservation = {
+     delegation_id: 'delegation_001',
+     resource_uri: 'https://merchant.example.com/orders/42',
+     principal: 'user_123',
+     delegate: 'agent_456',
+     payment_method_token_ref: 'token_ref_789',
+     authorized_amount_minor: '2500',
+     currency: 'USD',
+     env: 'test',
+     observed_payment_state: 'authorized',
+     artifact_kind: 'authorization',
+     upstream_artifact: { id: 'delegation_001', status: 'authorized' },
+   };
+   const acpPayment = fromACPDelegatedPaymentObservation(acpObservation).payment;
+
+   // MPP: the upstream artifact attests a settlement.
+   const mppSettlement: MPPSettlementInput = {
+     settlement_id: 'settlement_001',
+     currency: 'USD',
+     amount_minor: '2500',
+     env: 'test',
+     artifact_kind: 'settlement',
+     upstream_artifact: { id: 'settlement_001', status: 'settled' },
+   };
+   const mppPayment = fromMPPSettlement(mppSettlement);
+
+   const { privateKey, publicKey } = await generateKeypair();
+   const kid = 'commerce-evidence-key-2026';
+
+   // `payment.amount` is a number and is exact only up to 2^53 - 1, so the record
+   // takes the amount from the source string.
+   const issueRecord = async (
+     payment: ReturnType<typeof fromMPPSettlement>,
+     amountMinor: string
+   ) => {
+     const { commerce_event } = payment.evidence as { commerce_event: string };
+     const { jws } = await issue({
+       iss: 'https://commerce.example.com',
+       kind: 'evidence',
+       type: 'org.peacprotocol/payment',
+       pillars: ['commerce'],
+       extensions: {
+         'org.peacprotocol/commerce': {
+           payment_rail: payment.rail,
+           amount_minor: amountMinor,
+           currency: payment.currency,
+           asset: payment.asset,
+           reference: payment.reference,
+           env: payment.env,
+           event: commerce_event,
+         },
+       },
+       privateKey,
+       kid,
+     });
+     return jws;
+   };
+
+   const x402Jws = await issueRecord(
+     { ...x402Payment, reference: settlement.transaction },
+     accepted.amount
+   );
+   const acpJws = await issueRecord(acpPayment, acpObservation.authorized_amount_minor);
+   const mppJws = await issueRecord(mppPayment, mppSettlement.amount_minor);
    ```
 
 3. Attempt a finality synthesis and watch the guard refuse it:
 
    ```typescript
-   import { assertExplicitFinality, MapperBoundaryError } from '@peac/adapter-core';
+   import { COMMERCE_FINALITY_SYNTHESIS_CODE } from '@peac/adapter-core';
 
    try {
-     // Non-payment artifact trying to claim settled state.
-     assertExplicitFinality(acpClaims.ext.commerce, {
-       artifact_kind: 'session_lifecycle',
-       attempted_event: 'settled',
-     });
+     // The artifact attests an authorization. It does not support a settled state.
+     fromACPDelegatedPaymentObservation({ ...acpObservation, observed_payment_state: 'settled' });
    } catch (err) {
-     if (err instanceof MapperBoundaryError) {
-       console.log(err.code); // 'commerce.finality_synthesis_blocked'
-     }
+     const { code } = err as { code?: string };
+     if (code !== COMMERCE_FINALITY_SYNTHESIS_CODE) throw err;
+     console.log('refused:', code);
    }
    ```
 
@@ -79,11 +168,16 @@ Prerequisites: Node 22+, pnpm 8+. The shipped conformance fixtures cover positiv
    public-key JWKS, so a counterparty can verify it offline without contacting the issuer:
 
    ```typescript
-   import { createDisputeBundle } from '@peac/audit';
+   import { createDisputeBundle, type JsonWebKeySet } from '@peac/audit';
+   import { base64urlEncode } from '@peac/crypto';
    import { writeFile } from 'node:fs/promises';
 
-   // `jwks` is a JWKS document containing the public half of the issuing key
-   // (for example built from `@peac/crypto` `generateKeypair()` + `base64urlEncode`).
+   // The public half of the issuing key.
+   const jwks: JsonWebKeySet = {
+     keys: [
+       { kty: 'OKP', crv: 'Ed25519', alg: 'EdDSA', use: 'sig', kid, x: base64urlEncode(publicKey) },
+     ],
+   };
    const bundleResult = await createDisputeBundle({
      refs: [{ type: 'dispute', id: 'dispute_cross_ecosystem_demo' }],
      created_by: 'https://commerce.example.com',
@@ -91,7 +185,7 @@ Prerequisites: Node 22+, pnpm 8+. The shipped conformance fixtures cover positiv
      keys: jwks,
      // Sign the bundle itself so the counterparty can confirm its integrity offline.
      signing_key: privateKey,
-     signing_kid: 'commerce-evidence-key-2026',
+     signing_kid: kid,
    });
 
    if (!bundleResult.ok) throw new Error(bundleResult.error.code);
@@ -118,30 +212,48 @@ Prerequisites: Node 22+, pnpm 8+. The shipped conformance fixtures cover positiv
 
 ## Evidence of output
 
-A decoded x402 settlement-observation record carries the upstream artifact verbatim and the observed state from the x402 closed enum (never synthesized):
+Steps 3 and 5 print:
+
+```text
+refused: commerce.finality_synthesis_blocked
+3/3 receipts valid
+recommendation: valid
+```
+
+Decode `x402Jws` to see the signed payload:
+
+```typescript
+import { decode } from '@peac/crypto';
+
+console.log(JSON.stringify(decode(x402Jws).payload, null, 2));
+```
 
 ```json
 {
-  "iss": "https://commerce.example.com",
-  "iat": 1781609600,
-  "kind": "evidence",
-  "type": "org.peacprotocol/x402-settlement",
-  "pillars": ["commerce"],
   "peac_version": "0.2",
-  "schema": "interaction-record+jwt",
-  "ext": {
-    "commerce": {
-      "rail": "x402",
-      "observed_state": "settled",
-      "upstream_artifact_ref": "sha256:...",
-      "scheme": "...",
-      "settlement_proof": "..."
+  "kind": "evidence",
+  "type": "org.peacprotocol/payment",
+  "iss": "https://commerce.example.com",
+  "iat": 1797980259,
+  "jti": "01a29ff9-8571-7413-85f6-3330dd0b9fb8",
+  "pillars": ["commerce"],
+  "extensions": {
+    "org.peacprotocol/commerce": {
+      "payment_rail": "x402",
+      "amount_minor": "10000",
+      "currency": "USDC",
+      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "reference": "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+      "env": "test",
+      "event": "settlement"
     }
   }
 }
 ```
 
-An ACP delegated-payment session record carries `artifact_kind: "session_lifecycle"` and an ACP-scoped `observed_payment_state` from the ACP closed enum. It does NOT say "settled" unless the upstream ACP artifact explicitly attested settlement. An attempted finality synthesis raises `MapperBoundaryError` with code `commerce.finality_synthesis_blocked`.
+The x402 record carries the normalized commerce fields and the transaction as its `reference`. The header value itself is not in the record: it stays in the mapper output (`x402Payment`), so keep it with the bundle if a reviewer needs the native artifact.
+
+The ACP record carries `event: "authorization"`, because its upstream artifact attests an authorization. It does not say `settlement` unless the upstream ACP artifact attests a settlement. An attempted finality synthesis raises `MapperBoundaryError` with code `commerce.finality_synthesis_blocked`.
 
 ## Validated with
 

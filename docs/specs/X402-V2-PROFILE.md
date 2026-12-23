@@ -10,11 +10,12 @@ This document specifies the x402 V2 transport profile for PEAC. V2 moves protoco
 
 x402 V2 is an evolution of the x402 HTTP 402 payment protocol. Key differences from V1:
 
-- `maxTimeoutSeconds` replaces `validUntil` (duration vs epoch timestamp)
+- The V2 mapping records `maxTimeoutSeconds` (a duration) from the accept entry; the V1 mapping records `validUntil` (an epoch timestamp) from the signed offer
 - Resource metadata is bundled (url, description, mimeType)
 - Per-accept-entry offers (one offer per accept entry)
-- JWS-primary (no EIP-712 placeholder semantics)
 - Scheme-specific `extra` field for extensibility
+
+The native signed artifacts are the same in V1 and V2: they may be JWS or EIP-712, and signed offers may carry `validUntil`.
 
 ## 2. Version Detection
 
@@ -71,7 +72,14 @@ Raw upstream artifacts are preserved in `proofs.x402` (proof preservation discip
 
 ## 7. Drift CI
 
-`x402-drift.yml` monitors upstream `specs/transports-v2/http.md` for changes.
+`x402-drift.yml` runs `scripts/verify-x402-drift-snapshot.mjs`, which compares
+the vendored snapshot `specs/upstream/x402/type-snapshot.json` with the upstream
+text at the pinned commit and at the head of `main`: the field tables of the
+signed artifact, the offer payload, the receipt payload, the JWS header, and the
+settlement response; the place of the signed artifacts in `extensions`; the error
+codes; and the scheme directories. It does not compare the required flags of that
+place, and for `specs/transports-v2/http.md` it checks only that the file is
+present and not empty.
 
 ## 8. Settlement Observation Boundary (v0.12.11)
 
@@ -101,6 +109,13 @@ shared mapper-boundary finality-synthesis guard from
 `@peac/adapter-core`. The pointer field on the thrown error is
 `/proofs/x402/settlement` and the stable code is
 `commerce.finality_synthesis_blocked`.
+
+**Note (informative):** Upstream sends the same header with `success: false`
+when settlement fails or is pending. Check that the settlement response says
+`success: true` and names a transaction before you record a settlement. With the
+`auth-capture` scheme and deferred capture, a success reports held funds, not a
+charge. With the `clearing` scheme, it reports an offchain preconfirmation, not
+ledger finality.
 
 Header read precedence (matches the existing carrier reader):
 

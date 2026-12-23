@@ -44,11 +44,13 @@ if (result) {
 
 The adapter reads both x402 header generations for backward compatibility:
 
-| Priority | Header               | Version | Format      |
-| -------- | -------------------- | ------- | ----------- |
-| 1        | `PEAC-Receipt`       | PEAC    | Compact JWS |
-| 2        | `PAYMENT-RESPONSE`   | x402 v2 | JSON        |
-| 3        | `X-PAYMENT-RESPONSE` | x402 v1 | JSON        |
+| Priority | Header               | Version | Format              |
+| -------- | -------------------- | ------- | ------------------- |
+| 1        | `PEAC-Receipt`       | PEAC    | Compact JWS         |
+| 2        | `PAYMENT-RESPONSE`   | x402 v2 | Base64-encoded JSON |
+| 3        | `X-PAYMENT-RESPONSE` | x402 v1 | Base64-encoded JSON |
+
+`rawArtifact` is the header value as received. For the x402 headers, decode it and check that it says `success: true` and names a transaction before you record a settlement. With the `auth-capture` scheme and deferred capture, a success reports held funds, not a charge. With the `clearing` scheme, it reports an offchain preconfirmation, not ledger finality.
 
 `PAYMENT-REQUIRED` is NOT read in the receipt path (it is challenge material).
 
@@ -57,7 +59,7 @@ The adapter reads both x402 header generations for backward compatibility:
 ```typescript
 import { verifyOffer, verifyReceipt } from '@peac/adapter-x402';
 
-const offerResult = verifyOffer(signedOffer);
+const offerResult = verifyOffer(signedOffer, accepts);
 const receiptResult = verifyReceipt(signedReceipt);
 ```
 
@@ -66,7 +68,9 @@ const receiptResult = verifyReceipt(signedReceipt);
 ```typescript
 import { toPeacRecord, toPeacCarrier } from '@peac/adapter-x402';
 
-const record = toPeacRecord(offer, receipt, config);
+// `offers` and `receipt` come from `extensions['offer-receipt'].info` of the decoded
+// x402 objects; `accepts` and `resourceUrl` come from the payment challenge.
+const record = toPeacRecord({ accepts, offers, resourceUrl }, { receipt }, options);
 const carrier = await toPeacCarrier(receiptJws);
 ```
 
