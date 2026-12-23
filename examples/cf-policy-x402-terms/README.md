@@ -1,18 +1,18 @@
 # cf-policy-x402-terms
 
-End-to-end demo composing PEAC policy binding with x402 PR-1986 `terms`
-across the four representation envelopes (`uri`, `markdown`,
-`plaintext`, `json`).
+End-to-end demo composing PEAC policy binding with a proposed `terms`
+shape (x402 PR #1986, closed without merging) across the four
+representation envelopes (`uri`, `markdown`, `plaintext`, `json`).
 
 This demo is offline by default. PEAC composes with Cloudflare delivery
 surfaces (Markdown for Agents, AI Crawl Control, x402 SDKs) and with
-x402 PR-1986 `terms`; PEAC does not replace either.
+that proposed `terms` shape; PEAC does not replace either.
 
 ## What it shows
 
 1. A `peac-policy/0.1` document is canonicalized via JCS+SHA-256 and
    bound into a signed Wire record's `policy.digest` field.
-2. The same document advertises x402 `terms` in four representations
+2. The same document advertises `terms` in four representations
    (under `terms/`). Each representation envelope produces its own
    binding identity via `computeX402TermsDigest`.
 3. The verifier is invoked offline with `verifyLocal()`. The caller
@@ -86,8 +86,9 @@ Demo OK.
 - **Cloudflare AI Crawl Control** can enforce access to the policy and
   terms surfaces. PEAC records what was bound and verified; AI Crawl
   Control records who reached it.
-- **x402 PR-1986** defines the `terms` field used here. PEAC adds the
-  binding/proof layer the upstream PR explicitly does not define.
+- **x402 PR #1986** proposed the `terms` shape used here and was closed
+  without merging on December 2, 2026. PEAC compares the digest of a
+  representation at verification.
 - **AIPREF** content-use signals can be projected into PEAC records
   via `@peac/mappings-content-signals`. Preferences are NOT consent;
   see [docs/privacy/DATA-SUBJECT-RIGHTS.md](../../docs/privacy/DATA-SUBJECT-RIGHTS.md) §2.

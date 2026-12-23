@@ -147,7 +147,7 @@ peac/
 │   │   ├── a2a/            # A2A v1.0.0 (Linux Foundation)
 │   │   ├── acp/            # Agentic Commerce Protocol (OpenAI/Stripe)
 │   │   ├── paymentauth/    # paymentauth / MPP (Stripe/Tempo)
-│   │   ├── ucp/            # Unified Commerce Protocol (Google)
+│   │   ├── ucp/            # Universal Commerce Protocol (Google)
 │   │   ├── content-signals/ # Content signals observation
 │   │   ├── intoto/         # in-toto v1.0 provenance
 │   │   └── slsa/           # SLSA v1.2 provenance
@@ -225,7 +225,7 @@ doctrine, see
 | `@peac/mappings-a2a`             | 4     | A2A v1.0.0 artifact embedding + Agent Card discovery              |
 | `@peac/mappings-acp`             | 4     | Agentic Commerce Protocol session lifecycle + payment observation |
 | `@peac/mappings-paymentauth`     | 4     | paymentauth / MPP envelope-first HTTP Payment scheme parsing      |
-| `@peac/mappings-ucp`             | 4     | Unified Commerce Protocol order-vs-payment separation             |
+| `@peac/mappings-ucp`             | 4     | Universal Commerce Protocol order-vs-payment separation           |
 | `@peac/mappings-content-signals` | 4     | Content signals observation (3-state, source precedence)          |
 | `@peac/mappings-intoto`          | 4     | in-toto v1.0 provenance mapping                                   |
 | `@peac/mappings-slsa`            | 4     | SLSA v1.2 provenance mapping                                      |

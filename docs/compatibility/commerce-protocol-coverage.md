@@ -30,7 +30,7 @@ overclaim. PEAC keeps them separate.
 | **What PEAC does NOT do**   | Verify scheme-specific invariants (single-use, time bounds, recipient binding, facilitator binding, max-vs-actual settlement correctness) | Verify payment tokens cryptographically; bind facilitators; reason about refund / chargeback semantics                                            | Own payment processing; enforce checkout completion; synthesize finality from session state alone             |
 | **Adapter / mapping**       | `@peac/adapter-x402` (scheme-agnostic at verification layer)                                                                              | `@peac/mappings-paymentauth` (envelope-first; raw + normalized)                                                                                   | `@peac/mappings-acp` (two-function boundary: session lifecycle vs payment observation)                        |
 | **Backward compatibility**  | Reads x402 v1 + v2 dual-header order: `PEAC-Receipt` then `PAYMENT-RESPONSE` (v2) then `X-PAYMENT-RESPONSE` (v1)                          | Backward-compatible with x402 exact flows per Cloudflare and Stripe published interop notes                                                       | Versioned API; PEAC tracks the dated `API-Version` header value                                               |
-| **Upstream watch list**     | SVM `upto` resolution, facilitator attestation surface, BCP, state channel work                                                           | `draft-02` if published; discovery draft; JSON-RPC / MCP transport draft                                                                          | API changelog for new capability negotiation or payment handler extensions                                    |
+| **Upstream watch list**     | Facilitator attestation surface, BCP, state channel work                                                                                  | `draft-02` if published; discovery draft; JSON-RPC / MCP transport draft                                                                          | API changelog for new capability negotiation or payment handler extensions                                    |
 
 ## Mapper-boundary finality-synthesis rule
 
@@ -62,9 +62,9 @@ not a wire-level error code; the wire format is unchanged.
 
 ### x402
 
-The PEAC adapter is scheme-agnostic at the verification layer. Any network
-an upstream facilitator surfaces works at the PEAC evidence layer provided
-the signed artifacts carry valid `network`, `asset`, `payTo`, `amount`, and
+The PEAC adapter is scheme-agnostic at the verification layer. Networks
+whose identifier passes the adapter's network check work, provided the
+signed artifacts carry valid `network`, `asset`, `payTo`, `amount`, and
 `scheme` values. Per-scheme invariants remain the responsibility of the
 upstream protocol and the facilitator. See
 [x402-scheme-coverage.md](./x402-scheme-coverage.md) for upstream / operator

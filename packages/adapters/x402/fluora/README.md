@@ -6,9 +6,7 @@ Maps Fluora MCP tool call events to PaymentEvidence using the PEIP-SVC/mcp-call@
 
 ## Installation
 
-```bash
-pnpm add @peac/adapter-x402-fluora
-```
+`@peac/adapter-x402-fluora` is not published from this repository; build it from source here with `pnpm --filter "@peac/adapter-x402-fluora..." build`. npm has earlier versions: 0.9.31 (`latest`) and 0.10.0 (`next`).
 
 ## Usage
 

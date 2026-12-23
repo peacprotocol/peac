@@ -6,12 +6,12 @@ This guide explains how to integrate PEAC receipts with x402 HTTP 402 payment fl
 
 ## Overview
 
-[x402](https://x402.org) is an open standard for HTTP 402 payments; its Signed Offers and Receipts extension defines payment-native signed artifacts. PEAC preserves those artifacts inside portable, offline-verifiable interaction records:
+[x402](https://x402.org) is an open standard for HTTP 402 payments; its Signed Offers and Receipts extension defines payment-native signed artifacts. PEAC signs portable, offline-verifiable interaction records that reference the payment:
 
-| Layer    | What It Does                                                           |
-| -------- | ---------------------------------------------------------------------- |
-| **x402** | Defines the payment flow and payment-native signed offers/receipts     |
-| **PEAC** | Preserves those artifacts inside a portable, offline-verifiable record |
+| Layer    | What It Does                                                            |
+| -------- | ----------------------------------------------------------------------- |
+| **x402** | Defines the payment flow and payment-native signed offers/receipts      |
+| **PEAC** | References the payment in a portable, offline-verifiable, signed record |
 
 Together they enable:
 
@@ -29,6 +29,8 @@ pnpm add @peac/protocol @peac/crypto @peac/rails-x402
 
 ### 2. Issue a Receipt After Payment
 
+Check that the settlement response says `success: true` and names a transaction before you record a settlement. With the `auth-capture` scheme and deferred capture, a success reports held funds, not a charge. With the `clearing` scheme, it reports an offchain preconfirmation, not ledger finality.
+
 ```typescript
 import { issue } from '@peac/protocol';
 
@@ -40,8 +42,8 @@ const { jws } = await issue({
   extensions: {
     'org.peacprotocol/commerce': {
       payment_rail: 'x402',
-      amount_minor: '10000',
-      currency: 'USD',
+      amount_minor: '10000', // 0.01 USDC (6 decimals)
+      currency: 'USDC',
       asset: 'USDC',
       env: 'live',
       event: 'settlement',
@@ -60,19 +62,23 @@ response.setHeader('PEAC-Receipt', jws);
 > `currency`, `asset`, `reference`, `env`, and `event`. x402-specific transaction details such as `network`,
 > transaction hash, and recipient are not commerce fields. Preserve them through the x402 mapping path, for
 > example `@peac/adapter-x402`'s record-mapping helpers (`toPeacRecord`), which normalize x402-specific fields
-> into the record evidence instead of adding them to the commerce extension.
+> into the record evidence instead of adding them to the commerce extension. `toPeacRecord` returns an unsigned
+> object that keeps the native artifacts unchanged; `issue()` signs a record.
 
 ### 3. Verify a Receipt
 
 ```typescript
-import { verifyReceipt } from '@peac/protocol';
+import { verifyLocal } from '@peac/protocol';
 
-const result = await verifyReceipt(receiptJws);
+// issuerPublicKey: the issuer's Ed25519 public key (32 bytes)
+const result = await verifyLocal(receiptJws, issuerPublicKey, {
+  issuer: 'https://your-api.com',
+});
 
-if (result.ok) {
-  console.log('Payment verified:', result.claims.payment?.evidence?.tx_hash);
+if (result.valid) {
+  console.log('Record verified:', result.claims.extensions?.['org.peacprotocol/commerce']);
 } else {
-  console.error('Invalid receipt:', result.error);
+  console.error('Invalid receipt:', result.code, result.message);
 }
 ```
 
@@ -85,7 +91,7 @@ Client                              Server
   |----------------------------------->|
   |                                    |
   | 2. 402 Payment Required            |
-  |    Payment-Required: {...}         |
+  |    PAYMENT-REQUIRED: eyJ4NDAy...   |
   |    PEAC-Issuer: https://...        |
   |<-----------------------------------|
   |                                    |
@@ -93,7 +99,7 @@ Client                              Server
   |----------------------------------->|
   |                                    |
   | 4. 200 OK                          |
-  |    PEAC-Receipt: eyJhbG...         |
+  |    PEAC-Receipt: eyJ0eXAi...       |
   |<-----------------------------------|
   |                                    |
   | 5. Verify receipt offline          |
@@ -104,8 +110,33 @@ Client                              Server
 ```http
 HTTP/1.1 402 Payment Required
 Content-Type: application/problem+json
-Payment-Required: {"network":"eip155:8453","asset":"USDC","amount":"100","recipient":"0x..."}
+PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6MiwiZXJyb3IiOiJQQVlNRU5ULVNJR05BVFVSRSBoZWFkZXIgaXMgcmVxdWlyZWQiLCJyZXNvdXJjZSI6eyJ1cmwiOiJodHRwczovL2FwaS5leGFtcGxlLmNvbS9wcmVtaXVtLWRhdGEiLCJkZXNjcmlwdGlvbiI6IkFjY2VzcyB0byBwcmVtaXVtIG1hcmtldCBkYXRhIiwibWltZVR5cGUiOiJhcHBsaWNhdGlvbi9qc29uIn0sImFjY2VwdHMiOlt7InNjaGVtZSI6ImV4YWN0IiwibmV0d29yayI6ImVpcDE1NTo4NDUzMiIsImFtb3VudCI6IjEwMDAwIiwiYXNzZXQiOiIweDAzNkNiRDUzODQyYzU0MjY2MzRlNzkyOTU0MWVDMjMxOGYzZENGN2UiLCJwYXlUbyI6IjB4MjA5NjkzQmM2YWZjMEM1MzI4YkEzNkZhRjAzQzUxNEVGMzEyMjg3QyIsIm1heFRpbWVvdXRTZWNvbmRzIjo2MCwiZXh0cmEiOnsibmFtZSI6IlVTREMiLCJ2ZXJzaW9uIjoiMiJ9fV19
 PEAC-Issuer: https://your-api.com
+```
+
+The `PAYMENT-REQUIRED` value is Base64-encoded JSON. It decodes to an object with an `accepts` list:
+
+```json
+{
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": {
+    "url": "https://api.example.com/premium-data",
+    "description": "Access to premium market data",
+    "mimeType": "application/json"
+  },
+  "accepts": [
+    {
+      "scheme": "exact",
+      "network": "eip155:84532",
+      "amount": "10000",
+      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x209693Bc6afc0C5328bA36FaF03C514EF312287C",
+      "maxTimeoutSeconds": 60,
+      "extra": { "name": "USDC", "version": "2" }
+    }
+  ]
+}
 ```
 
 ### 200 Response with Receipt
@@ -113,29 +144,29 @@ PEAC-Issuer: https://your-api.com
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
-PEAC-Receipt: eyJhbGciOiJFZERTQSIsInR5cCI6InBlYWMtcmVjZWlwdC8wLjEifQ...
+PEAC-Receipt: eyJ0eXAiOiJpbnRlcmFjdGlvbi1yZWNvcmQrand0IiwiYWxnIjoiRWREU0EiLCJraWQiOiJ5b3VyLWtleS1pZCJ9...
 ```
 
 ## x402 v2 Dialect
 
-The `@peac/rails-x402` adapter supports both x402 v1 and v2:
+The `@peac/rails-x402` package detects x402 v1 or v2 from the headers:
 
 ```typescript
-import { X402Adapter } from '@peac/rails-x402';
+import { detectDialect } from '@peac/rails-x402';
 
-// Auto-detect v1 or v2 based on headers
-const adapter = new X402Adapter({ dialect: 'auto' });
-
-// Force v2 only
-const v2Adapter = new X402Adapter({ dialect: 'v2' });
+// 'v2' when any v2 header is present, otherwise 'v1'
+const dialect = detectDialect(responseHeaders);
 ```
 
 ### Header Differences
 
-| v1 Header            | v2 Header          |
-| -------------------- | ------------------ |
-| `X-PAYMENT`          | `Payment-Required` |
-| `X-PAYMENT-RESPONSE` | `Payment-Response` |
+| v1                       | v2 Header           |
+| ------------------------ | ------------------- |
+| 402 response body (JSON) | `PAYMENT-REQUIRED`  |
+| `X-PAYMENT`              | `PAYMENT-SIGNATURE` |
+| `X-PAYMENT-RESPONSE`     | `PAYMENT-RESPONSE`  |
+
+The value of each header in this table is Base64-encoded JSON.
 
 ## Common CAIP-2 identifiers
 
@@ -159,9 +190,10 @@ Solana CAIP-2 identifiers use the genesis-block hash prefix per
 
 ## Payment schemes
 
-Upstream x402 distinguishes two payment schemes today: `exact` (single-shot
-fixed amount) and `upto` (usage-based with an authorized maximum). PEAC is
-scheme-agnostic: the adapter preserves the `scheme` identifier verbatim and
+Upstream x402 specifies five payment schemes as of December 22, 2026: `exact`
+(single-shot fixed amount), `upto` (usage-based with an authorized maximum),
+`batch-settlement`, `auth-capture`, and `clearing`. PEAC has fixtures for
+`exact` and `upto` only. PEAC is scheme-agnostic: the adapter preserves the `scheme` identifier verbatim and
 term-matches it alongside `network`, `asset`, `payTo`, and `amount` without
 interpreting scheme-specific semantics.
 
@@ -190,43 +222,43 @@ The normative specification is
 Publish payment terms at `/.well-known/peac.txt`:
 
 ```yaml
-version: 0.9.18
+version: 'peac-policy/0.1'
 usage: conditional
 
 receipts: required
 rate_limit: 1000/hour
 
-price: 0.50
+# minor units: 0.50 USD
+price: 50
 currency: USD
 payment_methods: [x402]
-payment_networks: [eip155:8453, solana:mainnet]
+payment_networks: [eip155:8453, solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp]
 
 negotiate: https://your-api.com/negotiate
 ```
 
 ## Receipt Structure
 
-PEAC receipts with x402 evidence:
+Decoded payload of the record issued in the quick start (its JWS header carries `"typ": "interaction-record+jwt"`):
 
 ```json
 {
-  "typ": "interaction-record+jwt",
+  "peac_version": "0.2",
+  "kind": "evidence",
+  "type": "org.peacprotocol/payment",
   "iss": "https://your-api.com",
-  "aud": "https://your-api.com/resource",
   "iat": 1703001234,
-  "exp": 1703004834,
-  "amt": 100,
-  "cur": "USD",
-  "payment": {
-    "rail": "x402",
-    "asset": "USDC",
-    "env": "live",
-    "reference": "x402_abc123",
-    "evidence": {
-      "network": "eip155:8453",
-      "tx_hash": "0xabc...",
-      "recipient": "0x123...",
-      "x402_version": "v2"
+  "jti": "018c7c5e-1c4e-7d6b-9a52-3f1f0c2b7a10",
+  "pillars": ["commerce"],
+  "extensions": {
+    "org.peacprotocol/commerce": {
+      "payment_rail": "x402",
+      "amount_minor": "10000",
+      "currency": "USDC",
+      "asset": "USDC",
+      "env": "live",
+      "event": "settlement",
+      "reference": "x402_0xabc..."
     }
   }
 }
@@ -238,7 +270,7 @@ PEAC receipts with x402 evidence:
 
 ```typescript
 app.use(async (req, res, next) => {
-  const receipt = req.headers['peac-receipt'];
+  const receipt = req.get('PEAC-Receipt');
 
   if (!receipt) {
     return res.status(402).json({
@@ -248,8 +280,8 @@ app.use(async (req, res, next) => {
     });
   }
 
-  const result = await verifyReceipt(receipt);
-  if (!result.ok) {
+  const result = await verifyLocal(receipt, issuerPublicKey, { issuer: 'https://your-api.com' });
+  if (!result.valid) {
     return res.status(401).json({
       type: 'https://www.peacprotocol.org/errors/invalid-receipt',
       title: 'Invalid Receipt',
@@ -257,7 +289,7 @@ app.use(async (req, res, next) => {
     });
   }
 
-  req.receipt = result.claims;
+  res.locals.receipt = result.claims;
   next();
 });
 ```
@@ -268,12 +300,13 @@ app.use(async (req, res, next) => {
 import { verify } from '@peac/crypto';
 
 // Client can verify without network calls
-const { valid, payload } = await verify(receiptJws, issuerPublicKey);
+const { valid, payload } = await verify<any>(receiptJws, issuerPublicKey);
 
 if (valid) {
   console.log('Receipt is valid');
-  console.log('Paid:', payload.amt, payload.cur);
-  console.log('Expires:', new Date(payload.exp * 1000));
+  const commerce = payload.extensions['org.peacprotocol/commerce'];
+  console.log('Amount:', commerce.amount_minor, commerce.currency);
+  console.log('Issued:', new Date(payload.iat * 1000));
 }
 ```
 
@@ -292,7 +325,9 @@ await db.insert('audit_log', {
 // Verify during audit
 const receipts = await db.query('SELECT receipt_jws FROM audit_log WHERE ...');
 for (const { receipt_jws } of receipts) {
-  const result = await verifyReceipt(receipt_jws);
+  const result = await verifyLocal(receipt_jws, issuerPublicKey, {
+    issuer: 'https://your-api.com',
+  });
   // Check validity, amounts, timing, etc.
 }
 ```
@@ -301,38 +336,83 @@ for (const { receipt_jws } of receipts) {
 
 ```typescript
 import express from 'express';
-import { issue, verifyReceipt } from '@peac/protocol';
+import { issue } from '@peac/protocol';
 import { generateKeypair } from '@peac/crypto';
 
 const app = express();
-const { privateKey, publicKey } = await generateKeypair();
+const { privateKey } = await generateKeypair();
+
+// Your x402 facilitator, for example https://x402.org/facilitator (testnet)
+const facilitatorUrl = process.env.FACILITATOR_URL;
+
+const paymentRequirements = {
+  scheme: 'exact',
+  network: 'eip155:84532', // Base Sepolia
+  amount: '10000', // 0.01 USDC (6 decimals)
+  asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', // USDC on Base Sepolia
+  payTo: '0x209693Bc6afc0C5328bA36FaF03C514EF312287C', // your receiving address
+  maxTimeoutSeconds: 60,
+  extra: { name: 'USDC', version: '2' },
+};
+
+const toHeader = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64');
+
+// `/verify` and `/settle` take the same request body
+const callFacilitator = async (path: '/verify' | '/settle', paymentPayload: unknown) => {
+  const response = await fetch(`${facilitatorUrl}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      x402Version: 2,
+      paymentPayload,
+      paymentRequirements,
+    }),
+  });
+  return response.json();
+};
 
 app.get('/premium', async (req, res) => {
-  const receipt = req.headers['peac-receipt'] as string;
+  const payment = req.get('PAYMENT-SIGNATURE');
 
-  if (!receipt) {
-    return res.status(402).json({
+  if (!payment) {
+    const paymentRequired = {
+      x402Version: 2,
+      error: 'PAYMENT-SIGNATURE header is required',
+      resource: { url: 'https://your-api.com/premium' },
+      accepts: [paymentRequirements],
+    };
+    return res.status(402).set('PAYMENT-REQUIRED', toHeader(paymentRequired)).json({
       type: 'https://www.peacprotocol.org/errors/payment-required',
       title: 'Payment Required',
-      x402: {
-        network: 'eip155:8453',
-        asset: 'USDC',
-        amount: '100',
-      },
     });
   }
 
-  const result = await verifyReceipt(receipt);
-  if (!result.ok) {
-    return res.status(401).json({ error: 'Invalid receipt' });
+  let paymentPayload: unknown;
+  try {
+    paymentPayload = JSON.parse(Buffer.from(payment, 'base64').toString('utf8'));
+  } catch {
+    return res.status(400).json({ error: 'PAYMENT-SIGNATURE is not Base64-encoded JSON' });
   }
 
-  res.json({ data: 'Premium content' });
-});
+  // Default flow of `exact`: verify, run the resource, settle, respond
+  const verification = (await callFacilitator('/verify', paymentPayload)) as { isValid: boolean };
+  if (verification.isValid !== true) {
+    return res.status(402).json({ error: 'Payment not valid' });
+  }
 
-// Endpoint called after x402 payment succeeds
-app.post('/issue-receipt', async (req, res) => {
-  const { txHash } = req.body;
+  const content = { data: 'Premium content' };
+
+  // Settle the payment and read the settlement response
+  const settlement = (await callFacilitator('/settle', paymentPayload)) as {
+    success: boolean;
+    transaction: string;
+  };
+  res.set('PAYMENT-RESPONSE', toHeader(settlement));
+
+  // Issue after settlement is confirmed
+  if (settlement.success !== true || !settlement.transaction) {
+    return res.status(402).json({ error: 'Payment not settled' });
+  }
 
   const { jws } = await issue({
     iss: 'https://your-api.com',
@@ -342,19 +422,19 @@ app.post('/issue-receipt', async (req, res) => {
     extensions: {
       'org.peacprotocol/commerce': {
         payment_rail: 'x402',
-        amount_minor: '10000',
-        currency: 'USD',
+        amount_minor: paymentRequirements.amount,
+        currency: 'USDC',
         asset: 'USDC',
-        env: 'live',
+        env: 'test',
         event: 'settlement',
-        reference: `x402_${txHash}`,
+        reference: `x402_${settlement.transaction}`,
       },
     },
     privateKey,
-    kid: 'key-2025',
+    kid: 'your-key-id',
   });
 
-  res.json({ receipt: jws });
+  res.set('PEAC-Receipt', jws).json(content);
 });
 ```
 

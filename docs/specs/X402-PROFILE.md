@@ -3,7 +3,7 @@
 **Version:** peac-x402-offer-receipt/0.2
 **Status:** Normative
 **Package:** `@peac/adapter-x402`
-**Upstream:** x402 PR #935 (Offer/Receipt Extension, merged Mar 12, 2026, commit `f2bbb5c`)
+**Upstream:** x402 PR #935 (Offer/Receipt Extension, merged Mar 12, 2026, commit `f2bbb5c`); later upstream changes to the extension: `69652a69` (Jul 23, 2026, signer authorization) and `967776b0` (Dec 17, 2026, optional `jwk` header)
 
 This document specifies the PEAC adapter profile for the x402 Offer/Receipt extension. It defines how x402 signed offers and receipts are verified, normalized, and mapped to canonical PEAC interaction records.
 
@@ -20,7 +20,7 @@ This document specifies the PEAC adapter profile for the x402 Offer/Receipt exte
 
 ## 1. Overview
 
-x402 is a payment protocol built on HTTP 402. The Offer/Receipt extension provides signed offers (payment terms) and signed receipts (settlement proofs). PEAC provides the verification, normalization, and evidence layer above x402.
+x402 is a payment protocol built on HTTP 402. The Offer/Receipt extension provides signed offers (payment terms) and signed receipts (settlement proofs). PEAC checks the structure of these artifacts, normalizes them, and references them in a record. The native artifacts stay authoritative.
 
 **Layer separation:**
 
@@ -47,14 +47,17 @@ The adapter expects two signed artifacts from the x402 Offer/Receipt flow:
 ### 3.0 Payment Schemes
 
 Upstream x402 defines `scheme` as an open string identifier for the payment
-handshake semantics that a given offer uses. As of April 10, 2026, the
+handshake semantics that a given offer uses. As of December 22, 2026, the
 upstream repository at [`x402-foundation/x402`](https://github.com/x402-foundation/x402)
-documents two schemes under `specs/schemes/`:
+documents five schemes under `specs/schemes/`:
 
-| Scheme  | Upstream spec                         | Summary                                                                                                                                                             |
-| ------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `exact` | `specs/schemes/exact/scheme_exact.md` | Single-shot payment for a fixed amount; payer authorizes and settles the exact amount                                                                               |
-| `upto`  | `specs/schemes/upto/scheme_upto.md`   | Usage-based pricing with a payer-authorized maximum; actual charged amount at settlement may be less than the authorized maximum (phase-dependent amount semantics) |
+| Scheme             | Upstream spec                                               | Summary                                                                                                                                                             |
+| ------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exact`            | `specs/schemes/exact/scheme_exact.md`                       | Single-shot payment for a fixed amount; payer authorizes and settles the exact amount                                                                               |
+| `upto`             | `specs/schemes/upto/scheme_upto.md`                         | Usage-based pricing with a payer-authorized maximum; actual charged amount at settlement may be less than the authorized maximum (phase-dependent amount semantics) |
+| `batch-settlement` | `specs/schemes/batch-settlement/scheme_batch_settlement.md` | Payment commitment at request time; value moves later, as the network binding defines. Not mapped; no PEAC fixture                                                  |
+| `auth-capture`     | `specs/schemes/auth-capture/scheme_auth_capture.md`         | Authorized maximum that can be held, captured, voided, or refunded. Not mapped; no PEAC fixture                                                                     |
+| `clearing`         | `specs/schemes/clearing/scheme_clearing.md`                 | Offchain clearing operator with periodic ledger anchoring; the operator receipt is not ledger finality. Not mapped; no PEAC fixture                                 |
 
 **PEAC's scheme posture is scheme-agnostic pass-through.** The adapter:
 
@@ -83,11 +86,13 @@ enforced on-chain or by the facilitator, not by PEAC. PEAC captures and
 surfaces the scheme identifier in interaction records so downstream auditors
 can reason about phase semantics at review time.
 
-**SVM `upto` is upstream-pending.** The RFC for `upto` on Solana is tracked at
-[x402-foundation/x402#1642](https://github.com/x402-foundation/x402/issues/1642)
-and is unresolved at the time of this writing. PEAC does not claim support for
-`upto` on Solana. On EVM, PEAC's pass-through behavior works today for `upto`
-evidence capture because the adapter does not interpret scheme-specific fields.
+**SVM `upto` is specified upstream** since July 22, 2026
+([x402-foundation/x402#2697](https://github.com/x402-foundation/x402/pull/2697)).
+PEAC has no fixture for it and does not claim support for `upto` on Solana. On
+EVM, PEAC's pass-through behavior works today for `upto` evidence capture
+because the adapter does not interpret scheme-specific fields. For `upto`,
+`evidence.amount` is the authorized maximum from the offer; the amount actually
+settled is not carried.
 
 See also: [x402 Scheme Coverage in PEAC](../compatibility/x402-scheme-coverage.md)
 for the current compatibility matrix (upstream protocol / facilitator /
@@ -219,7 +224,7 @@ When validation fails, return `amount_invalid`.
 
 Network strings MUST match CAIP-2 format when strict validation is enabled.
 
-Per [CAIP-2 spec](https://github.com/ChainAgnostic/CAIPs/blob/master/CAIPs/caip-2.md):
+The [CAIP-2 spec](https://github.com/ChainAgnostic/CAIPs/blob/master/CAIPs/caip-2.md) defines the namespace as `[-a-z0-9]{3,8}` and the reference as `[-_a-zA-Z0-9]{1,32}`. The adapter's strict check uses its own patterns, which are not identical:
 
 - **Namespace**: 3-8 lowercase characters, starting with a letter, may contain digits and hyphens
 - **Reference**: 1-64 characters, starting with alphanumeric, may contain letters, digits, hyphens, underscores
@@ -229,7 +234,7 @@ Namespace regex: ^[a-z][a-z0-9-]{2,7}$
 Reference regex: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
 ```
 
-Valid examples: `eip155:8453`, `solana:mainnet`, `cosmos:cosmoshub-4`
+Valid examples: `eip155:8453`, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`, `cosmos:cosmoshub-4`
 Invalid examples: `ethereum-mainnet`, `ETH`, `8453`
 
 When validation fails, return `network_invalid`.
@@ -474,6 +479,8 @@ The adapter performs structural signature validation:
 - EIP-712: Verifies 0x-prefixed 65-byte hex format (130 chars)
 - JWS: Verifies compact serialization format (header.payload.signature)
 
+The adapter does not use a key carried in the artifact, such as the optional `jwk` JWS header.
+
 ### 7.3 Cryptographic Validation (Pluggable, DD-172)
 
 **Cryptographic** signature verification (EIP-712 ecrecover, JWS key verification) is the **caller's responsibility**. The adapter assumes artifacts have already been cryptographically verified before being passed to it.
@@ -523,13 +530,13 @@ interface X402SettlementResponse {
 }
 ```
 
-Unknown fields are preserved in `proofs.x402` but NOT copied to normalized `evidence`. This allows the adapter to tolerate additions from upstream x402 PRs without breaking.
+By default, a SHA-256 digest of `extensions` is kept in `proofs.x402`; the raw value is kept there only when the caller opts in. Other unknown settlement fields, including `amount` and `extra`, are not kept. None of them is copied to normalized `evidence`. This allows the adapter to tolerate additions from upstream x402 PRs without breaking.
 
-### 8.1 Terms binding (v0.12.14)
+### 8.2 Terms binding (v0.12.14)
 
-x402 PR #1986 introduces a `terms` field on the `PaymentRequired`
-challenge with four representation envelopes (`uri`, `markdown`,
-`plaintext`, `json`). PEAC binds these representations into the
+x402 PR #1986 proposed a `terms` extension with four representation
+envelopes (`uri`, `markdown`, `plaintext`, `json`). It was closed without
+merging on December 2, 2026. PEAC binds these representations into the
 verifier report's `bindings.terms` field via the document-binding
 helpers in `@peac/protocol` (see `docs/specs/DOCUMENT-BINDING.md`).
 

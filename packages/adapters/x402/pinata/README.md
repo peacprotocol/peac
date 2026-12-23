@@ -6,9 +6,7 @@ Maps Pinata private object access events to PaymentEvidence using the PEIP-OBJ/p
 
 ## Installation
 
-```bash
-pnpm add @peac/adapter-x402-pinata
-```
+`@peac/adapter-x402-pinata` is not published from this repository; build it from source here with `pnpm --filter "@peac/adapter-x402-pinata..." build`. npm has earlier versions: 0.9.31 (`latest`) and 0.10.0 (`next`).
 
 ## Usage
 

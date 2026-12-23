@@ -1,6 +1,6 @@
 # x402 Scheme Coverage in PEAC
 
-**Snapshot date:** upstream x402 scheme state as of April 10, 2026; the Signed Offers and Receipts extension re-checked at spec_version 0.6 on 2026-07-05. For current
+**Snapshot date:** December 22, 2026 (upstream commit `f465cd83`), for the x402 schemes and for the Signed Offers and Receipts extension (spec version 0.6). For current
 upstream status, see
 [x402-foundation/x402](https://github.com/x402-foundation/x402) and the
 per-facilitator docs linked below.
@@ -22,26 +22,37 @@ overclaim. PEAC deliberately keeps them separate.
 
 ## Payment schemes (upstream protocol truth)
 
-| Scheme  | Upstream protocol status                             | PEAC-tested (this repo)                                             |
-| ------- | ---------------------------------------------------- | ------------------------------------------------------------------- |
-| `exact` | Stable; multiple networks (see upstream spec folder) | Covered end-to-end by the adapter and conformance fixtures          |
-| `upto`  | Stable on EVM; SVM unresolved ([#1642][rfc-1642])    | Scheme-agnostic pass-through; fixture-backed (overclaim-guard test) |
+| Scheme             | Upstream protocol status                                                                    | PEAC-tested (this repo)                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `exact`            | Stable; multiple networks (see upstream spec folder)                                        | Structure, term matching, and offer-receipt consistency are tested. Signatures are not checked by the adapter |
+| `upto`             | Specified on EVM, SVM (since July 22, 2026, [#2697][pr-2697]), Casper, and XRPL             | Scheme-agnostic pass-through; fixture-backed on EVM (overclaim-guard test). Not tested on Solana              |
+| `batch-settlement` | Specified on EVM, SVM, and Cloudflare                                                       | Not mapped; no fixture                                                                                        |
+| `auth-capture`     | Specified on EVM                                                                            | Not mapped; no fixture                                                                                        |
+| `clearing`         | Specified on Base. The operator receipt is an offchain preconfirmation, not ledger finality | Not mapped; no fixture                                                                                        |
 
-[rfc-1642]: https://github.com/x402-foundation/x402/issues/1642
+[pr-2697]: https://github.com/x402-foundation/x402/pull/2697
+
+For `batch-settlement`, `auth-capture`, and `clearing`, the adapter carries a
+signed offer that names the scheme like any other offer: the `scheme` string
+passes through. Nothing specific to these schemes is mapped: not the
+commitment identifier or later redemption of `batch-settlement`, not the
+capture, void, and refund steps of `auth-capture`, and not the operator
+receipt of `clearing`.
 
 PEAC does not publish a blanket "supported networks" claim for `exact` or
-`upto`. The adapter is scheme-agnostic, so any network an upstream
-facilitator surfaces works at the PEAC evidence layer provided the signed
-artifacts carry valid `network`, `asset`, `payTo`, `amount`, and `scheme`
-values.
+`upto`. The adapter is scheme-agnostic: networks whose identifier passes the
+adapter's network check work, provided the signed artifacts carry valid
+`network`, `asset`, `payTo`, `amount`, and `scheme` values. The default check
+does not accept every identifier used upstream; for example, `tvm:-239` does
+not pass it.
 
 ## SDK coverage (upstream protocol truth)
 
-| SDK        | `exact` | `upto`                     |
-| ---------- | ------- | -------------------------- |
-| TypeScript | Yes     | Yes                        |
-| Go         | Yes     | Yes                        |
-| Python     | Yes     | Not yet (tracked upstream) |
+| SDK        | `exact` | `upto`   | `batch-settlement` | `auth-capture` | `clearing` |
+| ---------- | ------- | -------- | ------------------ | -------------- | ---------- |
+| TypeScript | Yes     | EVM, SVM | EVM, SVM           | EVM            | Base       |
+| Go         | Yes     | EVM, SVM | EVM, SVM           | EVM            | No         |
+| Python     | Yes     | EVM      | EVM                | No             | No         |
 
 **Note on upstream import paths:** the canonical upstream repository has
 migrated to `github.com/x402-foundation/x402`. Some external code snippets
@@ -64,14 +75,15 @@ relevant operator directly. Examples at the snapshot date above:
   community testnet endpoints.
 - **Any self-hosted facilitator** — operator documentation.
 
-PEAC's scheme-agnostic pass-through means the PEAC evidence layer works with
-any operator that emits valid x402 signed offers and receipts, independent
-of which networks or schemes that operator exposes at a given moment.
+PEAC's scheme-agnostic pass-through works with any operator that emits valid
+x402 signed offers and receipts whose network identifier passes the adapter's
+network check, independent of which schemes that operator exposes at a given
+moment.
 
 ## PEAC's role, stated precisely
 
-PEAC is the evidence, export, and audit layer above x402, not a payment rail
-and not a scheme enforcer.
+PEAC records reference x402's native artifacts, which stay authoritative.
+PEAC is not a payment rail and not a scheme enforcer.
 
 **PEAC does:**
 
@@ -80,41 +92,53 @@ and not a scheme enforcer.
 - Term-match required fields already present in x402 artifacts: `network`,
   `asset`, `payTo`, `amount`, `scheme`
 - Validate wire shape, required fields, and offer-receipt consistency
-- Offer opt-in cryptographic verification of EIP-712 and JWS-formatted
-  artifacts
+- Record the result of a signature check that the caller ran, when the caller
+  passes it in (`cryptoVerified`, `cryptoResult`)
 - Preserve the full raw offer and receipt for downstream auditors and
   dispute review
 
 **PEAC does NOT:**
 
+- Check the signatures on offers and receipts. Check them with x402's own
+  package (`@x402/extensions`) and pass the result in
 - Enforce scheme-specific invariants such as `upto` single-use authorization,
   time bounds, recipient binding, facilitator binding, or max-amount
   enforcement
 - Audit max-vs-actual settlement correctness for `upto` flows
 - Participate in on-chain settlement or finality
 - Select or validate facilitators
-- Interpret scheme-specific `extra` fields (preserved as opaque in v2)
-- Claim `upto` support on Solana while the upstream RFC is unresolved
+- Interpret scheme-specific `extra` fields. An offer's `extra` is kept only in
+  the normalized V2 offer; the record does not carry it, and it does not carry
+  the `extra` or `amount` of a settlement response
+- Claim `upto` support on Solana. It is specified upstream and is not tested
+  here
 
 Those properties are the x402 scheme layer's responsibility and are enforced
 on-chain or by the facilitator, not by PEAC.
 
-## Deferred to future PEAC releases
+## Not covered by the current mapping
 
 This document records the current PEAC position on upstream features that are
 not in scope for the current mapping. Each row is an explicit gap, not a silent omission.
 
-| Feature                                        | Upstream status                  | PEAC position                                |
-| ---------------------------------------------- | -------------------------------- | -------------------------------------------- |
-| `upto` on Solana                               | [RFC #1642][rfc-1642] unresolved | Not claimed; watch upstream                  |
-| Payment Identifier extension                   | Stable                           | Not mapped yet; tracked for a future release |
-| Gas sponsoring (EIP-2612, ERC-20)              | Stable                           | Out of scope for the current mapping         |
-| Bazaar discovery                               | Stable                           | Out of scope for the current mapping         |
-| Sign-in-with-X                                 | Stable                           | Out of scope for the current mapping         |
-| Facilitator attestation                        | [#1921][rfc-1921] open           | Watch upstream                               |
-| Negotiated BCP                                 | [#1960][rfc-1960] open           | Watch upstream                               |
-| State channels                                 | [#1909][rfc-1909] open           | Watch upstream                               |
-| Commerce lifecycle (authorize / settle phases) | Scheme layer                     | Tracked for a future PEAC release            |
+| Feature                                              | Upstream status                                                                  | PEAC position                                                                                            |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `upto` on Solana                                     | Specified since July 22, 2026 ([#2697][pr-2697])                                 | Not claimed; not tested here                                                                             |
+| `batch-settlement` scheme                            | Specified                                                                        | Not mapped                                                                                               |
+| `auth-capture` scheme                                | Specified                                                                        | Not mapped                                                                                               |
+| `clearing` scheme                                    | Specified on Base; `transaction` carries an offchain digest, not an onchain hash | Not mapped                                                                                               |
+| `transaction-proof` asset transfer method of `exact` | Specified                                                                        | Not mapped                                                                                               |
+| `upfront` payment flow                               | Specified; settlement runs before the resource handler                           | Not interpreted; a settlement under this flow does not show that the resource was delivered              |
+| `settlement_pending` error reason                    | Specified; not a terminal state                                                  | Not a settlement: reconcile it first, and record a settlement only after a response says `success: true` |
+| `jwk` header in JWS offers and receipts              | Specified as optional since December 17, 2026                                    | Not used by the adapter                                                                                  |
+| Payment Identifier extension                         | Stable                                                                           | Not mapped                                                                                               |
+| Gas sponsoring (EIP-2612, ERC-20)                    | Stable                                                                           | Out of scope for the current mapping                                                                     |
+| Bazaar discovery                                     | Stable                                                                           | Out of scope for the current mapping                                                                     |
+| Sign-in-with-X                                       | Stable                                                                           | Out of scope for the current mapping                                                                     |
+| Facilitator attestation                              | [#1921][rfc-1921] open                                                           | Watch upstream                                                                                           |
+| Negotiated BCP                                       | [#1960][rfc-1960] open                                                           | Watch upstream                                                                                           |
+| State channels                                       | [#1909][rfc-1909] open                                                           | Watch upstream                                                                                           |
+| Commerce lifecycle (authorize / settle phases)       | Scheme layer                                                                     | Not mapped                                                                                               |
 
 [rfc-1921]: https://github.com/x402-foundation/x402/issues/1921
 [rfc-1960]: https://github.com/x402-foundation/x402/issues/1960
