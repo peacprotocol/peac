@@ -19,6 +19,7 @@
  */
 
 import { base64urlDecodeString } from '@peac/crypto';
+import { isJsonObject, readHeaderJsonObject } from './header-json.js';
 
 import { X402Error } from './errors.js';
 
@@ -403,19 +404,33 @@ export function extractExtensionInfo(body: unknown): RawX402ExtensionInfo | null
 /**
  * Standard x402 response header names for payment receipts
  *
- * Upstream uses `X-PAYMENT-RESPONSE` (primary) and `PAYMENT-RESPONSE` (alias).
+ * x402 v2 uses `PAYMENT-RESPONSE`; v1 uses `X-PAYMENT-RESPONSE`. Listed in the
+ * order in which they are read.
  */
-export const X402_RECEIPT_HEADERS = ['x-payment-response', 'payment-response'] as const;
+export const X402_RECEIPT_HEADERS = ['payment-response', 'x-payment-response'] as const;
+
+function asSignedReceipt(value: unknown): RawSignedReceipt | null {
+  if (!isJsonObject(value)) return null;
+  if (value.format !== 'eip712' && value.format !== 'jws') return null;
+  if (typeof value.signature !== 'string') return null;
+  return value as unknown as RawSignedReceipt;
+}
 
 /**
  * Extract signed receipt from x402 settlement response headers
  *
  * Equivalent to upstream's `extractReceiptFromResponse()` but operates
  * on raw headers rather than a `Response` object. Upstream sends the
- * signed receipt as JSON in `X-PAYMENT-RESPONSE` or `PAYMENT-RESPONSE`.
+ * settlement response as Base64-encoded JSON in `PAYMENT-RESPONSE` (v2) or
+ * `X-PAYMENT-RESPONSE` (v1), with the signed receipt at
+ * `extensions["offer-receipt"].info.receipt`. Plain JSON, and a header that
+ * carries only the signed receipt, are read as well.
+ *
+ * Extraction only: the receipt signature is not verified.
  *
  * @param headers - Response headers (case-insensitive lookup)
- * @returns The signed receipt, or null if absent/malformed
+ * @returns The signed receipt, or null if absent, malformed, or carried by a
+ *   response that does not report success
  */
 export function extractReceiptFromHeaders(
   headers: Record<string, string | string[] | undefined>
@@ -436,13 +451,14 @@ export function extractReceiptFromHeaders(
 
   if (!raw) return null;
 
-  try {
-    const parsed = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
-    if (parsed.format !== 'eip712' && parsed.format !== 'jws') return null;
-    if (typeof parsed.signature !== 'string') return null;
-    return parsed as RawSignedReceipt;
-  } catch {
-    return null;
-  }
+  const parsed = readHeaderJsonObject(raw);
+  if (!parsed) return null;
+
+  const bare = asSignedReceipt(parsed);
+  if (bare) return bare;
+
+  if (parsed.success !== true || !isJsonObject(parsed.extensions)) return null;
+  const offerReceipt = parsed.extensions[OFFER_RECEIPT];
+  if (!isJsonObject(offerReceipt) || !isJsonObject(offerReceipt.info)) return null;
+  return asSignedReceipt(offerReceipt.info.receipt);
 }

@@ -14,6 +14,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `0.0.0-unknown`. The pack-install smoke now runs the bin installed from the
   packed tarball and checks that it reports the package version and lists every
   documented command.
+- `@peac/adapter-x402`: `fromX402SettlementObservation()` refuses an x402
+  settlement response that does not report a completed settlement: a failed,
+  pending or malformed response, a success with an empty transaction, or a
+  response that reports no charge. A header value that can be read only in part
+  is refused as well. It throws the existing
+  `commerce.finality_synthesis_blocked` error. A value of which no part can be
+  read is handled as before. An `auth-capture` hold and a `clearing`
+  preconfirmation have the same form as a charge and are not told apart.
+- `@peac/adapter-x402`: `extractReceiptFromHeaders()` and
+  `extractReceiptArtifactFromHeaders()` read Base64-encoded `PAYMENT-RESPONSE`
+  and `X-PAYMENT-RESPONSE` headers, including the signed receipt at
+  `extensions["offer-receipt"].info.receipt`. The raw header value is unchanged.
+  When both headers are present, `extractReceiptFromHeaders()` reads
+  `PAYMENT-RESPONSE` first, as the other readers in the package do.
+
+### Added
+
+- `@peac/adapter-x402`: `readSettlementOutcome()` reports whether a settlement
+  response is settled, pending, failed, unsettled, or malformed, and keeps the
+  transaction and network of a pending settlement.
 
 ## [0.16.5] - 2026-10-24
 

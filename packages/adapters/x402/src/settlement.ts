@@ -24,6 +24,8 @@ import {
   type StrictnessMode,
   type FinalityGuardOptions,
 } from '@peac/adapter-core';
+import { readHeaderJsonObjects } from './header-json.js';
+import { isSettlementResponse, readSettlementOutcome } from './settlement-outcome.js';
 
 /** Header-bag accepted by the extractor. Lower-case keys are tried first. */
 export type HeaderBag = Record<string, string | string[] | undefined>;
@@ -150,12 +152,37 @@ export interface X402SettlementOptions {
 }
 
 /**
+ * Whether the proof can support a settlement event.
+ *
+ * An x402 settlement response header also reports failed, pending, and
+ * unsettled payments. When any part of the value can be read, every part must
+ * be readable, and every settlement response in it must report a completed
+ * settlement. A value of which no part can be read is passed through: it stays
+ * the caller's assertion.
+ */
+function supportsSettlement(proof: ExtractedSettlementProof | undefined): boolean {
+  if (typeof proof?.raw_value !== 'string' || proof.raw_value.length === 0) return false;
+  if (proof.source === 'PEAC-Receipt') return true;
+  const { objects, unreadable } = readHeaderJsonObjects(proof.raw_value);
+  if (objects.length > 0 && unreadable > 0) return false;
+  return objects
+    .filter(isSettlementResponse)
+    .every((response) => readSettlementOutcome(response).status === 'settled');
+}
+
+/**
  * Map an explicit x402 settlement observation to PEAC commerce evidence
  * with commerce.event = 'settlement'. Routes through the mapper-boundary
  * finality-synthesis guard. Refuses synthesis from offer-only data: the
  * caller MUST supply an extracted settlement-proof artifact whose
  * wire_version is one of 'peac' | 'v2' | 'v1'. Empty input rejects in
- * all strictness modes (rule 1).
+ * all strictness modes (rule 1), and so does an x402 settlement response that
+ * can be read and does not report a completed settlement (failed, pending, an
+ * empty transaction, or no charge). Use readSettlementOutcome() to tell these apart.
+ * A success of the `auth-capture` scheme with deferred capture reports held
+ * funds in the same form as a charge; do not pass it here before the capture.
+ * A success of the `clearing` scheme is an offchain preconfirmation, not ledger
+ * finality, and is not told apart either.
  *
  * Observation only: PEAC does not verify scheme invariants; the proof is
  * preserved verbatim under proofs.x402.settlement.
@@ -174,15 +201,10 @@ export function fromX402SettlementObservation(
     throw new Error('x402 settlement observation amount_minor must be a base-10 integer string');
   }
 
-  const hasExplicitUpstreamArtifact =
-    input.proof !== undefined &&
-    typeof input.proof.raw_value === 'string' &&
-    input.proof.raw_value.length > 0;
-
   assertExplicitFinality(
     {
       event: 'settlement',
-      hasExplicitUpstreamArtifact,
+      hasExplicitUpstreamArtifact: supportsSettlement(input.proof),
       currency: input.currency,
       env: input.env,
       envExplicit: input.env === 'live' || input.env === 'test',
