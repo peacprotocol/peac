@@ -168,6 +168,10 @@ export type {
   X402SettlementOptions,
 } from './settlement.js';
 
+// What a decoded settlement response reports (settled, pending, failed, ...)
+export { readSettlementOutcome } from './settlement-outcome.js';
+export type { X402SettlementOutcome } from './settlement-outcome.js';
+
 // Settlement extensions: signed-receipt extraction from the settlement
 // `extensions` bag (offer-receipt extension, upstream commit f2bbb5c).
 // Extraction only; does not verify signatures. See map.ts for how the

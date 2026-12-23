@@ -139,7 +139,10 @@ export interface RawV2PaymentPayload {
  */
 export interface RawV2SettlementResponseSuccess {
   success: true;
-  /** On-chain transaction hash */
+  /**
+   * Transaction identifier. Empty when no transaction was broadcast. Its
+   * meaning depends on the scheme; it is not always an onchain transaction hash.
+   */
   transaction: string;
   /** CAIP-2 network identifier */
   network: string;
@@ -163,15 +166,20 @@ export interface RawV2SettlementResponseSuccess {
 }
 
 /**
- * V2 SettlementResponse (failure).
+ * V2 SettlementResponse (failed or pending).
  *
- * Sent in the PAYMENT-RESPONSE header when settlement fails.
+ * Sent in the PAYMENT-RESPONSE header when settlement fails, or when the
+ * transaction was broadcast and its confirmation is unknown
+ * (`errorReason: "settlement_pending"`, which is not final).
  */
 export interface RawV2SettlementResponseFailure {
   success: false;
   /** Error reason (e.g., "insufficient_funds") */
   errorReason: string;
-  /** Empty string on failure */
+  /**
+   * Empty when no transaction was broadcast. Required to be non-empty when
+   * `errorReason` is `settlement_pending`.
+   */
   transaction: string;
   /** CAIP-2 network identifier */
   network: string;

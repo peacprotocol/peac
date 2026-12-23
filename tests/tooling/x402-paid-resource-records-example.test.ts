@@ -13,6 +13,9 @@
  *     offer-receipt body path, and the two channels are dual-channel consistent
  *   - a dual-channel mismatch (the header and body report different
  *     settlement artifacts) is rejected before issuance (fail closed)
+ *   - the settlement header is a Base64-encoded settlement response, as x402 v2
+ *     sends it, and a header that reports a failed or pending settlement is
+ *     rejected before issuance
  *   - the raw x402 offer/receipt JWS artifacts and the raw settlement header
  *     value are never logged or embedded in the signed payload
  *   - tampering with the record payload fails with E_INVALID_SIGNATURE, and
@@ -39,6 +42,17 @@ import {
 
 function decodePayload(jws: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(jws.split('.')[1], 'base64url').toString('utf8'));
+}
+
+function decodeSettlementHeader(headers: unknown): Record<string, unknown> {
+  const raw = (headers as Record<string, string>)['PAYMENT-RESPONSE'];
+  return JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+}
+
+function encodeSettlementHeader(response: Record<string, unknown>): Record<string, string> {
+  return {
+    'PAYMENT-RESPONSE': Buffer.from(JSON.stringify(response), 'utf8').toString('base64'),
+  };
 }
 
 describe('x402-paid-resource-records example', () => {
@@ -170,12 +184,50 @@ describe('x402-paid-resource-records example', () => {
       facilitatorPrivateKey,
       'x402-facilitator-key-2026'
     );
-    const tamperedHeaders = { ...settlementHeaders, 'PAYMENT-RESPONSE': otherReceiptJws };
+    const tamperedHeaders = encodeSettlementHeader({
+      ...decodeSettlementHeader(settlementHeaders),
+      extensions: {
+        'offer-receipt': { info: { receipt: { format: 'jws', signature: otherReceiptJws } } },
+      },
+    });
 
     await expect(
       recordX402Settlement(challengeBody, tamperedHeaders, settlementBody, issuerPrivateKey)
     ).rejects.toThrow(/settlement header and body receipt differ/);
   });
+
+  it('reads the settlement header in the form x402 v2 sends it', async () => {
+    const { privateKey: facilitatorPrivateKey } = await generateKeypair();
+    const { settlementBody, settlementHeaders } = await buildX402Fixtures(facilitatorPrivateKey);
+    expect(decodeSettlementHeader(settlementHeaders)).toMatchObject({
+      success: true,
+      transaction: expect.stringMatching(/^0x[a-f0-9]{64}$/),
+      network: 'eip155:8453',
+      extensions: {
+        'offer-receipt': { info: { receipt: extractSignedReceiptFromSettlement(settlementBody) } },
+      },
+    });
+  });
+
+  it.each([
+    ['failed', { success: false, errorReason: 'insufficient_funds', transaction: '' }],
+    ['pending', { success: false, errorReason: 'settlement_pending' }],
+  ])(
+    'refuses to record when the settlement header reports a %s settlement',
+    async (_name, over) => {
+      const { privateKey: facilitatorPrivateKey } = await generateKeypair();
+      const { privateKey: issuerPrivateKey } = await generateKeypair();
+      const { challengeBody, settlementBody, settlementHeaders } =
+        await buildX402Fixtures(facilitatorPrivateKey);
+      const headers = encodeSettlementHeader({
+        ...decodeSettlementHeader(settlementHeaders),
+        ...over,
+      });
+      await expect(
+        recordX402Settlement(challengeBody, headers, settlementBody, issuerPrivateKey)
+      ).rejects.toThrow(/header-observed settlement proof/);
+    }
+  );
 
   it('detects a settlement-receipt content tamper as a digest mismatch, independent of the signature tamper', async () => {
     const r = await runDemo({ tamper: true, quiet: true });

@@ -71,7 +71,10 @@ export interface NormalizedV2Receipt {
   network: string;
   /** Payer address */
   payer: string;
-  /** On-chain transaction hash (present on success) */
+  /**
+   * Transaction identifier reported by upstream (present on success). Its
+   * meaning depends on the scheme; it is not always an onchain transaction hash.
+   */
   transaction?: string;
   /** Resource URL (caller-supplied from request context) */
   resourceUrl: string;
@@ -139,7 +142,9 @@ export function normalizeV2Offers(challenge: RawV2PaymentRequired): NormalizedV2
  * Normalize a V2 SettlementResponse into a NormalizedV2Receipt.
  *
  * Only successful settlements produce meaningful receipt payloads.
- * Failed settlements should be handled as errors, not receipts.
+ * A failed or pending settlement is not a receipt and returns null. Use
+ * readSettlementOutcome() to tell them apart and to keep the transaction and
+ * network of a pending settlement.
  *
  * The upstream SettlementResponse does not carry resourceUrl or issuedAt;
  * callers must supply these from request context and response timing.
@@ -147,7 +152,7 @@ export function normalizeV2Offers(challenge: RawV2PaymentRequired): NormalizedV2
  * @param settlement - The V2 SettlementResponse (success or failure)
  * @param resourceUrl - Resource URL from the original request context
  * @param issuedAt - Receipt issuance timestamp (epoch seconds, from response timing)
- * @returns Normalized V2 receipt, or null if settlement failed
+ * @returns Normalized V2 receipt, or null if the settlement failed or is pending
  */
 export function normalizeV2Receipt(
   settlement: RawV2SettlementResponse,

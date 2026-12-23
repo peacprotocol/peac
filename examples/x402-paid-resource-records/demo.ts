@@ -68,6 +68,7 @@ import {
   normalizeReceiptPayload,
   verifyOffer,
   verifyOfferReceiptConsistency,
+  extractReceiptFromHeaders,
   extractSettlementProofFromHeaders,
   extractSignedReceiptFromSettlement,
   toPeacRecord,
@@ -171,8 +172,8 @@ export interface X402Fixtures {
  * Build a signed x402 offer and a signed x402 receipt (ephemeral Ed25519 JWS
  * artifacts, simulating the facilitator's signing key) and wrap them into
  * the upstream wire shapes: a 402 challenge body and a settlement response
- * body (both offer-receipt extension), plus a settlement response header
- * carrying the same receipt artifact independently.
+ * body (both offer-receipt extension), plus the PAYMENT-RESPONSE header, which
+ * x402 v2 sends as the Base64-encoded settlement response.
  */
 export async function buildX402Fixtures(facilitatorPrivateKey: Uint8Array): Promise<X402Fixtures> {
   const now = Math.floor(Date.now() / 1000);
@@ -209,13 +210,25 @@ export async function buildX402Fixtures(facilitatorPrivateKey: Uint8Array): Prom
 
   const settlementBody = {
     success: true,
+    transaction: TRANSACTION,
+    network: NETWORK,
+    payer: PAYER,
     resourceUrl: RESOURCE_URL,
     extensions: { [OFFER_RECEIPT]: { info: { receipt: signedReceipt } } },
   };
 
   // The same settlement receipt artifact, observed independently via a
   // response header (dual-channel: header path and offer-receipt body path).
-  const settlementHeaders: HeaderBag = { 'PAYMENT-RESPONSE': receiptJws };
+  const headerResponse = {
+    success: true,
+    transaction: TRANSACTION,
+    network: NETWORK,
+    payer: PAYER,
+    extensions: { [OFFER_RECEIPT]: { info: { receipt: signedReceipt } } },
+  };
+  const settlementHeaders: HeaderBag = {
+    'PAYMENT-RESPONSE': Buffer.from(JSON.stringify(headerResponse), 'utf8').toString('base64'),
+  };
 
   return { challengeBody, settlementBody, settlementHeaders };
 }
@@ -282,17 +295,24 @@ export async function recordX402Settlement(
   // response headers (dual-header precedence: PEAC-Receipt > PAYMENT-RESPONSE > X-PAYMENT-RESPONSE).
   const headerProofs = extractSettlementProofFromHeaders(settlementHeaders);
   const headerProof = headerProofs[0];
-  if (!headerProof) {
+  // Reads the signed receipt out of the settlement response header. Returns
+  // null when the response does not report success, so a failed or pending
+  // settlement is never recorded.
+  const headerReceipt = extractReceiptFromHeaders(settlementHeaders);
+  if (!headerProof || !headerReceipt) {
     throw new Error(
       'refusing to record a paid-resource event without a header-observed settlement proof'
     );
   }
-  // Dual-channel consistency: the header-observed raw artifact and the
-  // body-extracted receipt's own signature segment must agree. If a gateway
+  // Dual-channel consistency: the signed receipt read from the header and the
+  // signed receipt read from the body must be the same artifact. If a gateway
   // reported different settlement artifacts on the two channels, that is a
   // sign of a compromised or misconfigured intermediary: PEAC refuses to
   // issue a record rather than picking one channel and hiding the mismatch.
-  if (headerProof.raw_value !== bodyReceipt.signature) {
+  if (
+    headerReceipt.format !== bodyReceipt.format ||
+    headerReceipt.signature !== bodyReceipt.signature
+  ) {
     throw new Error('settlement header and body receipt differ');
   }
   const dualChannelConsistent = true;

@@ -30,6 +30,7 @@ import {
   validateCarrierConstraints,
   CARRIER_TRANSPORT_LIMITS,
 } from '@peac/schema';
+import { decodeBase64JsonObject } from './header-json.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -45,7 +46,7 @@ export const X402_CARRIER_LIMITS = {
  * x402 upstream receipt response header names (lowercase for case-insensitive matching).
  *
  * v2 uses PAYMENT-RESPONSE; v1 uses X-PAYMENT-RESPONSE.
- * Both carry the upstream receipt artifact (typically JSON with signed receipt data).
+ * Both carry the upstream settlement response as Base64-encoded JSON.
  * Priority: v2 first, then v1 fallback.
  */
 const X402_V2_RECEIPT_HEADER = 'payment-response' as const;
@@ -181,17 +182,17 @@ export function extractReceiptArtifactFromHeaders(
 
   // Priority 2: PAYMENT-RESPONSE (x402 v2)
   // This is an upstream observational artifact, NOT a PEAC receipt.
-  // Contains x402 response data (typically JSON with format+signature).
   const v2Value = findHeader(headers, X402_V2_RECEIPT_HEADER);
   if (v2Value) {
+    const parsedForm = parseHeaderValue(v2Value);
     return {
       source: 'x402_v2',
       wireVersion: 2,
       headerName: X402_V2_RECEIPT_HEADER,
       rawArtifact: v2Value,
-      parsedForm: tryParseJson(v2Value),
+      parsedForm,
       artifactKind: 'receipt',
-      artifactFormat: tryParseJson(v2Value) !== undefined ? 'json' : 'unknown',
+      artifactFormat: parsedForm !== undefined ? 'json' : 'unknown',
       isPeacReceipt: false,
     };
   }
@@ -200,14 +201,15 @@ export function extractReceiptArtifactFromHeaders(
   // Same as v2: upstream observational artifact, not a PEAC receipt.
   const v1Value = findHeader(headers, X402_V1_RECEIPT_HEADER);
   if (v1Value) {
+    const parsedForm = parseHeaderValue(v1Value);
     return {
       source: 'x402_v1',
       wireVersion: 1,
       headerName: X402_V1_RECEIPT_HEADER,
       rawArtifact: v1Value,
-      parsedForm: tryParseJson(v1Value),
+      parsedForm,
       artifactKind: 'receipt',
-      artifactFormat: tryParseJson(v1Value) !== undefined ? 'json' : 'unknown',
+      artifactFormat: parsedForm !== undefined ? 'json' : 'unknown',
       isPeacReceipt: false,
     };
   }
@@ -216,13 +218,14 @@ export function extractReceiptArtifactFromHeaders(
 }
 
 /**
- * Best-effort JSON parse; returns undefined on failure.
+ * Best-effort read of a header value as plain JSON or as a Base64-encoded
+ * JSON object; returns undefined on failure.
  */
-function tryParseJson(value: string): unknown {
+function parseHeaderValue(value: string): unknown {
   try {
     return JSON.parse(value);
   } catch {
-    return undefined;
+    return decodeBase64JsonObject(value);
   }
 }
 

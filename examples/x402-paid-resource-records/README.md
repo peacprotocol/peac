@@ -18,12 +18,12 @@ PEAC records and verifies. It does not settle, price, or gate access, and it doe
 - [`x402-upto-evidence`](../x402-upto-evidence/) - settlement-proof extraction from response headers, mapped to unsigned commerce evidence.
 - **`x402-paid-resource-records` (this example)** - the signed-record composition example: **sign** an `org.peacprotocol/payment` record from a settled offer/receipt pair, **verify it offline**, and detect both a signature tamper and a settlement-receipt digest mismatch.
 
-It reuses `@peac/adapter-x402`'s existing verification and mapping functions (`extractExtensionInfo`, `verifyOffer`, `verifyOfferReceiptConsistency`, `extractSettlementProofFromHeaders`, `extractSignedReceiptFromSettlement`, `toPeacRecord`) rather than re-implementing offer/receipt handling.
+It reuses `@peac/adapter-x402`'s existing verification and mapping functions (`extractExtensionInfo`, `verifyOffer`, `verifyOfferReceiptConsistency`, `extractSettlementProofFromHeaders`, `extractReceiptFromHeaders`, `extractSignedReceiptFromSettlement`, `toPeacRecord`) rather than re-implementing offer/receipt handling.
 
 ## What it shows
 
 1. A resource server returns a 402 challenge carrying a signed x402 offer (`extensions["offer-receipt"].info.offers`).
-2. The client pays; the settlement is observed via **both** channels a real deployment might expose: the `PAYMENT-RESPONSE` response header (`extractSettlementProofFromHeaders`) and the offer-receipt extension body (`extractSignedReceiptFromSettlement`, the settlement-extensions body path). The demo checks the two channels report the same artifact (dual-channel consistency); if they disagree, the record is never issued (fail closed).
+2. The client pays; the settlement is observed via **both** channels a real deployment might expose: the `PAYMENT-RESPONSE` response header, a Base64-encoded settlement response (`extractSettlementProofFromHeaders`, `extractReceiptFromHeaders`), and the offer-receipt extension body (`extractSignedReceiptFromSettlement`, the settlement-extensions body path). The demo checks that the header reports a successful settlement and that both channels carry the same signed receipt (dual-channel consistency); otherwise the record is never issued (fail closed).
 3. `verifyOffer` and `verifyOfferReceiptConsistency` confirm the offer matches the accepted terms and the receipt is consistent with the offer (same resource, same network, issued within the offer's validity window).
 4. PEAC issues a signed `org.peacprotocol/payment` record:
    - the registered `org.peacprotocol/commerce` extension carries `payment_rail = x402`, `amount_minor`, `currency`, `asset`, `reference` (the on-chain transaction reference), `env`, `event = settlement`;
@@ -55,7 +55,7 @@ No network, no external services. This demo generates two ephemeral local keypai
 
 This example adds no new receipt type, extension group, schema field, wire version, signing envelope, or package API. It composes existing packages:
 
-- `@peac/adapter-x402` - `extractExtensionInfo`, `verifyOffer`, `verifyOfferReceiptConsistency`, `extractSettlementProofFromHeaders`, `extractSignedReceiptFromSettlement`, `toPeacRecord`, `normalizeOfferPayload`, `normalizeReceiptPayload`, `extractOfferPayload`, `extractReceiptPayload`, `OFFER_RECEIPT`, `MAX_SETTLEMENT_EXTENSIONS_BYTES`
+- `@peac/adapter-x402` - `extractExtensionInfo`, `verifyOffer`, `verifyOfferReceiptConsistency`, `extractSettlementProofFromHeaders`, `extractReceiptFromHeaders`, `extractSignedReceiptFromSettlement`, `toPeacRecord`, `normalizeOfferPayload`, `normalizeReceiptPayload`, `extractOfferPayload`, `extractReceiptPayload`, `OFFER_RECEIPT`, `MAX_SETTLEMENT_EXTENSIONS_BYTES`
 - `@peac/protocol` - `issue`, `verifyLocal`, `computeJsonDocumentDigestJcs`
 - `@peac/crypto` - `generateKeypair`, `sign`
 - `@peac/schema` - `computeReceiptRef`
