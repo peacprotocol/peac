@@ -7,7 +7,7 @@
     "version_tag": "v2026-04-08",
     "release_published_at": "2026-04-09T01:48:20Z",
     "release_commit": "a2d8bf0b8f5a6fc790f677899c2c7da0684fe33d",
-    "raw_url": "https://raw.githubusercontent.com/Universal-Commerce-Protocol/ucp/v2026-04-08/docs/specification/signatures.md"
+    "raw_url": "https://raw.githubusercontent.com/Universal-Commerce-Protocol/ucp/a2d8bf0b8f5a6fc790f677899c2c7da0684fe33d/docs/specification/signatures.md"
   },
   "invariants": {
     "standards": ["RFC 9421", "RFC 9530", "RFC 7517"],

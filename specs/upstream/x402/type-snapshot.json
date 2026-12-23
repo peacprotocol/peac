@@ -1,13 +1,13 @@
 {
   "$schema": "type-snapshot.schema.json",
-  "description": "Machine-comparable snapshot of upstream x402 offer-receipt extension types at pinned commit",
+  "description": "Machine-comparable snapshot of upstream x402 field tables, error codes and scheme names at the pinned commit.",
   "upstream": {
     "repository": "x402-foundation/x402",
-    "commit": "f2bbb5c",
+    "commit": "f465cd836448d3ffadc3e4e0533404788e949e05",
     "spec": "specs/extensions/extension-offer-and-receipt.md",
     "types_path": "typescript/packages/core/src/types/",
     "spec_version": "0.6",
-    "captured_at": "2026-03-13"
+    "captured_at": "2026-12-22"
   },
   "offer_payload": {
     "description": "Offer payload fields (Section 4.2)",
@@ -39,7 +39,10 @@
       "format": { "type": "string", "required": true, "enum": ["eip712", "jws"] },
       "payload": { "type": "object", "required": "eip712_only" },
       "signature": { "type": "string", "required": true },
-      "acceptIndex": { "type": "number", "required": false, "scope": "offers_only" }
+      "acceptIndex": { "type": "integer", "required": false, "scope": "offers_only" }
+    },
+    "definitions": {
+      "format": ["`\"eip712\"` or `\"jws\"`"]
     }
   },
   "extension_nesting": {
@@ -49,5 +52,59 @@
       "offers": { "type": "array", "required": true },
       "receipt": { "type": "object", "required": false }
     }
+  },
+  "jws_header": {
+    "description": "JWS header fields for signed offers and receipts (Section 3.3)",
+    "fields": {
+      "alg": { "type": "string", "required": true },
+      "kid": { "type": "string", "required": true },
+      "jwk": { "type": "object", "required": false }
+    }
+  },
+  "settlement_response": {
+    "description": "SettleResponse fields (specs/x402-specification-v2.md, Section 5.3)",
+    "fields": {
+      "success": { "type": "boolean", "required": true },
+      "errorReason": { "type": "string", "required": false },
+      "errorMessage": { "type": "string", "required": false },
+      "payer": { "type": "string", "required": false },
+      "transaction": { "type": "string", "required": true },
+      "network": { "type": "string", "required": true },
+      "amount": { "type": "string", "required": false },
+      "extensions": { "type": "object", "required": false }
+    },
+    "definitions": {
+      "transaction": ["empty string if no transaction was broadcast"]
+    }
+  },
+  "settlement_error_codes": {
+    "description": "Error codes (specs/x402-specification-v2.md, Section 9). definitions lists phrases that fix what a code means for a settlement.",
+    "codes": [
+      "insufficient_funds",
+      "invalid_exact_evm_payload_authorization_valid_after",
+      "invalid_exact_evm_payload_authorization_valid_before",
+      "invalid_exact_evm_payload_authorization_value_mismatch",
+      "invalid_exact_evm_payload_signature",
+      "invalid_exact_evm_payload_recipient_mismatch",
+      "invalid_exact_evm_facilitator_insufficient_balance",
+      "invalid_network",
+      "invalid_payload",
+      "invalid_payment_requirements",
+      "invalid_scheme",
+      "unsupported_scheme",
+      "invalid_x402_version",
+      "invalid_transaction_state",
+      "unexpected_verify_error",
+      "unexpected_settle_error",
+      "settlement_pending"
+    ],
+    "definitions": {
+      "settlement_pending": ["**non-terminal**", "MUST carry a non-empty `transaction`"],
+      "invalid_transaction_state": ["Blockchain transaction failed or was rejected"]
+    }
+  },
+  "schemes": {
+    "description": "Payment scheme directories under specs/schemes",
+    "names": ["auth-capture", "batch-settlement", "clearing", "exact", "upto"]
   }
 }

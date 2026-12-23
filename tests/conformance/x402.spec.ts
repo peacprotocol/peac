@@ -771,7 +771,7 @@ describe('x402 Adapter Conformance', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Upstream Type Parity (Lane 1: pinned at commit f2bbb5c)
+  // Upstream Type Parity (Lane 1: pinned commit in the vendored snapshot)
   // -------------------------------------------------------------------------
 
   describe('Upstream Type Parity', () => {
@@ -794,8 +794,8 @@ describe('x402 Adapter Conformance', () => {
       snapshot = JSON.parse(readFileSync(join(UPSTREAM_DIR, 'type-snapshot.json'), 'utf8'));
     });
 
-    it('snapshot is pinned to upstream commit f2bbb5c', () => {
-      expect(snapshot.upstream.commit).toBe('f2bbb5c');
+    it('snapshot is pinned to upstream commit f465cd83', () => {
+      expect(snapshot.upstream.commit).toBe('f465cd836448d3ffadc3e4e0533404788e949e05');
     });
 
     it('RawOfferPayload fields match upstream offer payload', () => {
