@@ -11,6 +11,7 @@
  *   - mapper-boundary code + pointer on thrown errors
  *   - amount semantics (minor units, no currency-aware scaling)
  *   - case-insensitive header matching + multi-value header join
+ *   - settlement responses that do not report a completed settlement
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -192,5 +193,213 @@ describe('fromX402SettlementObservation: amount semantics (minor units)', () => 
     const jpy = fromX402SettlementObservation(input({ currency: 'JPY', amount_minor: '1000' }));
     expect(usd.amount).toBe(1000);
     expect(jpy.amount).toBe(1000);
+  });
+});
+
+// Header values printed in the x402 v2 HTTP transport specification
+// (specs/transports-v2/http.md, "Settlement Response Delivery").
+const UPSTREAM_SUCCESS_HEADER =
+  'eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6IjB4MTIzNDU2Nzg5MGFiY2RlZjEyMzQ1Njc4OTBhYmNkZWYxMjM0NTY3ODkwYWJjZGVmMTIzNDU2Nzg5MGFiY2RlZiIsIm5ldHdvcmsiOiJlaXAxNTU6ODQ1MzIiLCJwYXllciI6IjB4ODU3YjA2NTE5RTkxZTNBNTQ1Mzg3OTFiRGJiMEUyMjM3M2UzNmI2NiJ9';
+const UPSTREAM_FAILURE_HEADER =
+  'eyJzdWNjZXNzIjpmYWxzZSwiZXJyb3JSZWFzb24iOiJpbnN1ZmZpY2llbnRfZnVuZHMiLCJ0cmFuc2FjdGlvbiI6IiIsIm5ldHdvcmsiOiJlaXAxNTU6ODQ1MzIiLCJwYXllciI6IjB4ODU3YjA2NTE5RTkxZTNBNTQ1Mzg3OTFiRGJiMEUyMjM3M2UzNmI2NiJ9';
+
+const TX = `0x${'ab'.repeat(32)}`;
+const NETWORK = 'eip155:84532';
+const PAYER = '0x857b06519E91e3A54538791bDbb0E22373e36b66';
+const MODES = ['strict', 'interop', 'legacy'] as const;
+
+function b64(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
+}
+
+function v2(raw_value: string): ExtractedSettlementProof {
+  return { source: 'PAYMENT-RESPONSE', wire_version: 'v2', raw_value };
+}
+
+function v1(raw_value: string): ExtractedSettlementProof {
+  return { source: 'X-PAYMENT-RESPONSE', wire_version: 'v1', raw_value };
+}
+
+function expectRefused(proof: ExtractedSettlementProof): void {
+  for (const mode of MODES) {
+    let thrown: unknown;
+    try {
+      fromX402SettlementObservation(input({ proof }), { mode });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(MapperBoundaryError);
+    expect((thrown as MapperBoundaryError).code).toBe(COMMERCE_FINALITY_SYNTHESIS_CODE);
+    expect((thrown as MapperBoundaryError).pointer).toBe('/proofs/x402/settlement');
+  }
+}
+
+describe('fromX402SettlementObservation: reported settlement outcome', () => {
+  const pending = {
+    success: false,
+    errorReason: 'settlement_pending',
+    transaction: TX,
+    network: NETWORK,
+    payer: PAYER,
+  };
+  const channelState = {
+    channelId: `0x${'cd'.repeat(32)}`,
+    balance: '100000',
+    totalClaimed: '3200',
+    withdrawRequestedAt: 0,
+    refundNonce: '1',
+    chargedCumulativeAmount: '3900',
+  };
+
+  it('refuses the failure example of the v2 transport specification', () => {
+    expectRefused(v2(UPSTREAM_FAILURE_HEADER));
+  });
+
+  it('refuses a failed response sent in the v1 header', () => {
+    expectRefused(v1(UPSTREAM_FAILURE_HEADER));
+  });
+
+  it('refuses a failed response sent as plain JSON', () => {
+    expectRefused(
+      v2(JSON.stringify({ success: false, errorReason: 'insufficient_funds', transaction: '' }))
+    );
+  });
+
+  it('refuses a pending response, with or without a transaction', () => {
+    expectRefused(v2(b64(pending)));
+    expectRefused(v2(b64({ ...pending, transaction: '' })));
+  });
+
+  it('refuses a response that omits success or reports it as another type', () => {
+    expectRefused(v2(b64({ errorReason: 'unexpected_settle_error', transaction: TX })));
+    expectRefused(v2(b64({ success: 'true', transaction: TX, network: NETWORK })));
+    expectRefused(v2(b64({ success: 1, transaction: TX, network: NETWORK })));
+    expectRefused(v2(b64({ success: null, transaction: TX, network: NETWORK })));
+  });
+
+  it('refuses a successful response that reports no transaction', () => {
+    expectRefused(
+      v2(
+        b64({
+          success: true,
+          transaction: '',
+          network: NETWORK,
+          payer: PAYER,
+          amount: '',
+          extra: { chargedAmount: '700', channelState },
+        })
+      )
+    );
+  });
+
+  it('refuses a channel response that reports no charge (refund)', () => {
+    expectRefused(
+      v2(
+        b64({
+          success: true,
+          transaction: TX,
+          network: NETWORK,
+          payer: PAYER,
+          amount: '50000',
+          extra: { channelState },
+        })
+      )
+    );
+  });
+
+  it('refuses a joined header value when any readable part is not settled', () => {
+    expectRefused(v2(`${UPSTREAM_SUCCESS_HEADER}, ${UPSTREAM_FAILURE_HEADER}`));
+    expectRefused(v2('{"success":true,"transaction":"0x1"}, {"success":false,"transaction":""}'));
+  });
+
+  it('refuses a joined header value that can be read only in part', () => {
+    const failure = '{"success":false,"errorReason":"insufficient_funds","transaction":""}';
+    expectRefused(v2(`${UPSTREAM_SUCCESS_HEADER}, ${failure}`));
+    expectRefused(v2(`${failure}, ${UPSTREAM_SUCCESS_HEADER}`));
+    expectRefused(v2(`${failure}, opaque-token`));
+    expectRefused(v2(`${failure}, {`));
+    expectRefused(v2(`${UPSTREAM_SUCCESS_HEADER}, opaque-token`));
+  });
+
+  it('refuses a transaction that charged nothing', () => {
+    expectRefused(v2(b64({ success: true, transaction: TX, network: NETWORK, amount: '0' })));
+    expectRefused(
+      v2(
+        b64({
+          success: true,
+          transaction: TX,
+          network: NETWORK,
+          amount: '100000',
+          extra: { chargedAmount: '0', channelState },
+        })
+      )
+    );
+  });
+
+  it('accepts a joined header value in which every part reports a settlement', () => {
+    const plain = JSON.stringify({ success: true, transaction: TX, note: 'a, "b}", c' });
+    const raw = `${UPSTREAM_SUCCESS_HEADER},, ${plain},`;
+    const out = fromX402SettlementObservation(input({ proof: v2(raw) }));
+    expect(out.evidence.proofs.x402.settlement.raw_value).toBe(raw);
+  });
+
+  it('accepts the success example of the v2 transport specification and keeps it verbatim', () => {
+    for (const mode of MODES) {
+      const out = fromX402SettlementObservation(input({ proof: v2(UPSTREAM_SUCCESS_HEADER) }), {
+        mode,
+      });
+      expect(out.evidence.commerce_event).toBe('settlement');
+      expect(out.evidence.proofs.x402.settlement.raw_value).toBe(UPSTREAM_SUCCESS_HEADER);
+    }
+  });
+
+  it('accepts a successful response as unpadded base64url, plain JSON, and in the v1 header', () => {
+    const ok = { success: true, transaction: TX, network: NETWORK, payer: PAYER };
+    const url = Buffer.from(JSON.stringify(ok), 'utf8').toString('base64url');
+    for (const proof of [v2(url), v2(JSON.stringify(ok)), v1(b64(ok))]) {
+      expect(fromX402SettlementObservation(input({ proof })).evidence.commerce_event).toBe(
+        'settlement'
+      );
+    }
+  });
+
+  it('accepts a channel deposit that reports the charge', () => {
+    const deposit = {
+      success: true,
+      transaction: TX,
+      network: NETWORK,
+      amount: '100000',
+      extra: { chargedAmount: '700', channelState },
+    };
+    expect(
+      fromX402SettlementObservation(input({ proof: v2(b64(deposit)) })).evidence.commerce_event
+    ).toBe('settlement');
+  });
+
+  it('leaves values it cannot read, and values that are not settlement responses, unchanged', () => {
+    const values = [
+      'v2-bytes',
+      'eyJvcGFxdWUudjI.settlement-bytes',
+      '1234',
+      'true',
+      '[]',
+      b64(['success', false]),
+      b64({ format: 'jws', signature: 'a.b.c' }),
+    ];
+    for (const raw of values) {
+      const out = fromX402SettlementObservation(input({ proof: v2(raw) }));
+      expect(out.evidence.proofs.x402.settlement.raw_value).toBe(raw);
+    }
+  });
+
+  it('does not interpret a PEAC-Receipt value', () => {
+    const proof: ExtractedSettlementProof = {
+      source: 'PEAC-Receipt',
+      wire_version: 'peac',
+      raw_value: UPSTREAM_FAILURE_HEADER,
+    };
+    expect(fromX402SettlementObservation(input({ proof })).evidence.commerce_event).toBe(
+      'settlement'
+    );
   });
 });
