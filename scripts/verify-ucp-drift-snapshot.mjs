@@ -10,7 +10,10 @@
  *
  * Two lanes (both hard failures in --live):
  *   Lane 1 - pinned snapshot integrity: fetch the raw markdown at
- *            source.version_tag and assert every invariant token still parses.
+ *            source.release_commit and assert every invariant token is in it.
+ *            Upstream may move a release tag. If source.version_tag points to
+ *            another commit, the signing text at both commits is compared: the
+ *            same text is a notice, different text is a failure.
  *   Lane 2 - latest-release detection: discover the latest upstream v* tag via
  *            `git ls-remote --tags` and fail if it differs from
  *            source.version_tag (the real upstream-change signal).
@@ -25,18 +28,20 @@
  * Node built-ins only; read-only (never writes files, never opens issues).
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { fetchUpstream } from './lib/fetch-upstream.mjs';
 
 const DEFAULT_SNAPSHOT = 'specs/upstream/ucp/signatures-snapshot.json';
-const FETCH_TIMEOUT_MS = 20_000;
+const GIT_TIMEOUT_MS = 20_000;
 // Only real UCP release tags (vYYYY-MM-DD); ignore any non-release v* tags
 // (e.g. vnext, v2026-04-08-rc1) so Lane 2 never false-fails on those.
 const VERSION_TAG = /^v\d{4}-\d{2}-\d{2}$/;
+const COMMIT = /^[0-9a-f]{40}$/;
 
-// Allowlisted upstream identity. Outbound network targets are derived from
-// these CONSTANTS plus a regex-validated version tag -- never built from
-// snapshot file fields -- so file data cannot control the request.
+// Allowlisted upstream identity. Outbound requests are built from these constants
+// plus a commit that must match 40 hex digits or a tag that must match vYYYY-MM-DD.
 const EXPECTED_REPO = 'Universal-Commerce-Protocol/ucp';
 const EXPECTED_PATH = 'docs/specification/signatures.md';
 const EXPECTED_SPEC_URL = 'https://ucp.dev/specification/signatures/';
@@ -118,25 +123,17 @@ function missingTokens(text, snapshot) {
   return invariantTokens(snapshot).filter((t) => !text.includes(t));
 }
 
-async function fetchText(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!res.ok) {
-    throw new Error(`fetch failed: ${url} -> HTTP ${res.status}`);
+// The text is read by commit, not by tag: a tag can be moved, a commit cannot.
+function derivedRawUrl(commit) {
+  if (!COMMIT.test(commit)) {
+    throw new Error(`invalid commit: ${commit}`);
   }
-  return res.text();
-}
-
-// Build the outbound URL from CONSTANTS + a regex-validated tag only.
-function derivedRawUrl(versionTag) {
-  if (!VERSION_TAG.test(versionTag)) {
-    throw new Error(`invalid version tag: ${versionTag}`);
-  }
-  return `https://raw.githubusercontent.com/${EXPECTED_REPO}/${versionTag}/${EXPECTED_PATH}`;
+  return `https://raw.githubusercontent.com/${EXPECTED_REPO}/${commit}/${EXPECTED_PATH}`;
 }
 
 // The snapshot is repo-controlled, but pin its identity to the allowlist so a
 // stray edit cannot redirect the network request to an arbitrary host.
-function validateExpectedSource(snapshot) {
+export function validateExpectedSource(snapshot) {
   const { source } = snapshot;
   if (source.repo !== EXPECTED_REPO) throw new Error(`unexpected source.repo: ${source.repo}`);
   if (source.path !== EXPECTED_PATH) throw new Error(`unexpected source.path: ${source.path}`);
@@ -146,7 +143,7 @@ function validateExpectedSource(snapshot) {
   if (!VERSION_TAG.test(source.version_tag)) {
     throw new Error(`invalid source.version_tag: ${source.version_tag}`);
   }
-  const expectedRawUrl = derivedRawUrl(source.version_tag);
+  const expectedRawUrl = derivedRawUrl(source.release_commit);
   if (source.raw_url !== expectedRawUrl) {
     throw new Error(`unexpected source.raw_url: ${source.raw_url} (expected ${expectedRawUrl})`);
   }
@@ -164,7 +161,7 @@ function tagCommit(tag) {
       `refs/tags/${tag}`,
       `refs/tags/${tag}^{}`,
     ],
-    { encoding: 'utf8', timeout: FETCH_TIMEOUT_MS }
+    { encoding: 'utf8', timeout: GIT_TIMEOUT_MS }
   );
   const lines = out.trim().split('\n').filter(Boolean);
   const deref = lines.find((line) => line.endsWith(`refs/tags/${tag}^{}`));
@@ -177,7 +174,7 @@ function latestVersionTag() {
   const out = execFileSync(
     'git',
     ['ls-remote', '--tags', `https://github.com/${EXPECTED_REPO}.git`, 'refs/tags/v*'],
-    { encoding: 'utf8', timeout: FETCH_TIMEOUT_MS }
+    { encoding: 'utf8', timeout: GIT_TIMEOUT_MS }
   );
   const tags = out
     .split('\n')
@@ -188,6 +185,78 @@ function latestVersionTag() {
   if (tags.length === 0) return null;
   // The vYYYY-MM-DD scheme sorts lexically; pick the greatest.
   return [...new Set(tags)].sort().at(-1);
+}
+
+const liveReader = {
+  tagCommit,
+  latestVersionTag,
+  readCommit: async (commit) => (await fetchUpstream(derivedRawUrl(commit))).text(),
+};
+
+const lineCount = (text) => text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+
+/** Run both live lanes. `reader` is replaceable so the lanes can be tested offline. */
+export async function checkLive(snapshot, reader = liveReader) {
+  const { version_tag: tag, release_commit: pinned } = snapshot.source;
+  const result = { ok: [], notices: [], drift: [], errors: [] };
+
+  // Lane 1: pinned snapshot integrity, read by commit.
+  let pinnedText = null;
+  try {
+    pinnedText = await reader.readCommit(pinned);
+    const missing = missingTokens(pinnedText, snapshot);
+    if (missing.length) {
+      result.errors.push(
+        `Lane 1: the text at the pinned commit ${pinned} lacks recorded invariant(s); ` +
+          `the snapshot is wrong:\n  - ${missing.join('\n  - ')}`
+      );
+    } else {
+      result.ok.push(
+        `Lane 1 OK: pinned ${tag} (${pinned.slice(0, 12)}) contains all ${invariantTokens(snapshot).length} invariants`
+      );
+    }
+  } catch (err) {
+    result.errors.push(`Lane 1: could not read the pinned commit: ${err.message}`);
+  }
+
+  // Lane 1, tag: does the tag still name the pinned commit, or at least the same text?
+  try {
+    const current = await reader.tagCommit(tag);
+    if (!current) {
+      result.drift.push(`Lane 1: tag ${tag} no longer exists upstream`);
+    } else if (current !== pinned && pinnedText !== null) {
+      const currentText = await reader.readCommit(current);
+      if (currentText === pinnedText) {
+        result.notices.push(
+          `tag ${tag} moved from ${pinned} to ${current}; the signing text is the same`
+        );
+      } else {
+        result.drift.push(
+          `Lane 1: tag ${tag} was moved and now points to different signing text\n` +
+            `    recorded: ${pinned} (${lineCount(pinnedText)} lines)\n` +
+            `    now:      ${current} (${lineCount(currentText)} lines)`
+        );
+      }
+    }
+  } catch (err) {
+    result.errors.push(`Lane 1: could not compare tag ${tag}: ${err.message}`);
+  }
+
+  // Lane 2: latest-release detection.
+  try {
+    const latest = await reader.latestVersionTag();
+    if (!latest) {
+      result.errors.push(`Lane 2: no v* tags found for ${EXPECTED_REPO}`);
+    } else if (latest !== tag) {
+      result.drift.push(`Lane 2: a newer release exists: ${latest} (the snapshot records ${tag})`);
+    } else {
+      result.ok.push(`Lane 2 OK: latest upstream tag is the pinned ${latest}`);
+    }
+  } catch (err) {
+    result.errors.push(`Lane 2: could not discover latest tag: ${err.message}`);
+  }
+
+  return result;
 }
 
 async function main() {
@@ -231,54 +300,22 @@ async function main() {
   }
 
   // --live
-  const failures = [];
-
-  // Lane 1: pinned snapshot integrity (content + the commit the tag resolves to).
-  try {
-    const commit = tagCommit(snapshot.source.version_tag);
-    if (!commit) {
-      failures.push(`Lane 1: could not resolve tag ${snapshot.source.version_tag}`);
-    } else if (commit !== snapshot.source.release_commit) {
-      failures.push(
-        `Lane 1: pinned tag ${snapshot.source.version_tag} resolves to ${commit}, expected ${snapshot.source.release_commit}`
-      );
-    }
-    const text = await fetchText(derivedRawUrl(snapshot.source.version_tag));
-    const missing = missingTokens(text, snapshot);
-    if (missing.length) {
-      failures.push(
-        `Lane 1 (pinned ${snapshot.source.version_tag}): missing invariant(s):\n  - ${missing.join('\n  - ')}`
-      );
-    } else {
-      process.stdout.write(
-        `Lane 1 OK: pinned ${snapshot.source.version_tag} (${snapshot.source.release_commit.slice(0, 12)}) still contains all ${invariantTokens(snapshot).length} invariants\n`
-      );
-    }
-  } catch (err) {
-    failures.push(`Lane 1: could not verify pinned source: ${err.message}`);
+  const { ok, notices, drift, errors } = await checkLive(snapshot);
+  for (const line of ok) process.stdout.write(`${line}\n`);
+  for (const line of notices) process.stdout.write(`NOTICE: ${line}\n`);
+  if (drift.length) {
+    process.stderr.write(
+      `\nUCP SIGNING-SPEC DRIFT DETECTED: upstream has changed since the snapshot was taken\n- ${drift.join('\n- ')}\n\n` +
+        'These are upstream changes, not a fault in this check. Review them against\n' +
+        `packages/mappings/ucp before updating ${args.snapshot}.\n`
+    );
   }
-
-  // Lane 2: latest-release detection (hard drift).
-  try {
-    const latest = latestVersionTag();
-    if (!latest) {
-      failures.push(`Lane 2: no v* tags found for ${snapshot.source.repo}`);
-    } else if (latest !== snapshot.source.version_tag) {
-      failures.push(
-        `Lane 2: UCP has a newer release (${latest}) than the pinned snapshot (${snapshot.source.version_tag}). ` +
-          `Review upstream signing-spec changes and update ${args.snapshot}.`
-      );
-    } else {
-      process.stdout.write(`Lane 2 OK: latest upstream tag is the pinned ${latest}\n`);
-    }
-  } catch (err) {
-    failures.push(`Lane 2: could not discover latest tag: ${err.message}`);
+  if (errors.length) {
+    process.stderr.write(
+      `\nCHECK FAILED: the snapshot or the upstream text could not be used\n- ${errors.join('\n- ')}\n`
+    );
   }
-
-  if (failures.length) {
-    process.stderr.write(`\nUCP SIGNING-SPEC DRIFT DETECTED:\n- ${failures.join('\n- ')}\n`);
-    process.exit(1);
-  }
+  if (drift.length + errors.length > 0) process.exit(1);
   process.stdout.write('OK: UCP signing-spec snapshot matches the pinned upstream release.\n');
 }
 
@@ -288,7 +325,11 @@ function usage() {
   );
 }
 
-main().catch((err) => {
-  process.stderr.write(`${err.message}\n`);
-  process.exit(1);
-});
+const invokedDirectly =
+  Boolean(process.argv[1]) && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url;
+if (invokedDirectly) {
+  main().catch((err) => {
+    process.stderr.write(`${err.message}\n`);
+    process.exit(1);
+  });
+}
