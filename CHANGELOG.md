@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `0.0.0-unknown`. The pack-install smoke now runs the bin installed from the
   packed tarball and checks that it reports the package version and lists every
   documented command.
+- `@peac/mcp-server`: the output schemas in `tools/list` declare everything that
+  tool results contain. Clients that validate results against them, such as the
+  MCP TypeScript and Python SDK clients, rejected results because three `_meta`
+  members were not declared; the TypeScript client also rejected error results.
+  The schemas now also describe error results, so members of a successful
+  result other than `ok` are no longer marked as required. This change does not
+  alter the results.
 - `@peac/adapter-x402`: `fromX402SettlementObservation()` refuses an x402
   settlement response that does not report a completed settlement: a failed,
   pending or malformed response, a success with an empty transaction, or a

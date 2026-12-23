@@ -27,6 +27,7 @@ import { InspectInputSchema, InspectOutputSchema } from './schemas/inspect.js';
 import { DecodeInputSchema, DecodeOutputSchema } from './schemas/decode.js';
 import { IssueInputSchema, IssueOutputSchema } from './schemas/issue.js';
 import { BundleInputSchema, BundleOutputSchema } from './schemas/bundle.js';
+import { toolResultSchema } from './schemas/result.js';
 
 export interface ServerOptions {
   version: string;
@@ -292,7 +293,7 @@ export function createPeacMcpServer(options: ServerOptions): McpServer {
       description:
         'Verify a PEAC receipt: check Ed25519 signature, validate claims, and return structured check results. Read-only, no side effects.',
       inputSchema: VerifyInputSchema,
-      outputSchema: VerifyOutputSchema,
+      outputSchema: toolResultSchema(VerifyOutputSchema),
       annotations: PURE_TOOL_ANNOTATIONS,
     },
     async (args, extra) =>
@@ -312,7 +313,7 @@ export function createPeacMcpServer(options: ServerOptions): McpServer {
       description:
         'Inspect a PEAC receipt without verifying the signature. Returns decoded header, payload metadata, and timestamps. Read-only.',
       inputSchema: InspectInputSchema,
-      outputSchema: InspectOutputSchema,
+      outputSchema: toolResultSchema(InspectOutputSchema),
       annotations: PURE_TOOL_ANNOTATIONS,
     },
     async (args, extra) =>
@@ -332,7 +333,7 @@ export function createPeacMcpServer(options: ServerOptions): McpServer {
       description:
         'Raw-decode a PEAC receipt JWS into header and payload objects. No signature check. Use peac_verify for trusted results.',
       inputSchema: DecodeInputSchema,
-      outputSchema: DecodeOutputSchema,
+      outputSchema: toolResultSchema(DecodeOutputSchema),
       annotations: PURE_TOOL_ANNOTATIONS,
     },
     async (args, extra) =>
@@ -355,7 +356,7 @@ export function createPeacMcpServer(options: ServerOptions): McpServer {
         description:
           'Sign and return a Wire 0.2 PEAC receipt JWS. Accepts kind, type, pillars, extensions, and policy fields. Wire 0.2 only: Wire 0.1 fields are not accepted. Requires server configured with an Ed25519 issuer key (--issuer-key and --issuer-id).',
         inputSchema: IssueInputSchema,
-        outputSchema: IssueOutputSchema,
+        outputSchema: toolResultSchema(IssueOutputSchema),
         annotations: ISSUE_TOOL_ANNOTATIONS,
       },
       async (args, extra) =>
@@ -376,7 +377,7 @@ export function createPeacMcpServer(options: ServerOptions): McpServer {
           description:
             'Create a signed evidence bundle directory from one or more receipt JWS strings. Writes files to disk. Requires --issuer-key, --issuer-id, and --bundle-dir.',
           inputSchema: BundleInputSchema,
-          outputSchema: BundleOutputSchema,
+          outputSchema: toolResultSchema(BundleOutputSchema),
           annotations: BUNDLE_TOOL_ANNOTATIONS,
         },
         async (args, extra) =>
