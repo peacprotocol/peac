@@ -4,7 +4,7 @@
   "version": "0.16.6",
   "wire_format_version": "0.2",
   "dist_tag": "latest",
-  "release_date": "2026-10-24",
+  "release_date": "2026-12-24",
   "metrics": {
     "tests": 15038,
     "test_files": 545,
