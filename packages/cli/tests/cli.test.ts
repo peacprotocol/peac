@@ -69,7 +69,7 @@ describe('CLI Integration Tests', () => {
       const result = runCli(['samples', 'list']);
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain('basic-record');
-      expect(result.stdout).toContain('expired');
+      expect(result.stdout).toContain('future-iat');
       expect(result.stdout).toContain('VALID SAMPLES');
     });
 

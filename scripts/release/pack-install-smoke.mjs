@@ -11,8 +11,9 @@
  *   3. Run a smoke script that imports the package's public surface and
  *      exercises a representative function. For @peac/cli, also run the
  *      installed `peac` bin: `--version` must print the packed package
- *      version and `--help` must list every documented command
- *      (scripts/lib/cli-documented-commands.mjs).
+ *      version, `--help` must list every documented command
+ *      (scripts/lib/cli-documented-commands.mjs), and the generated sample
+ *      records must decode and verify, or fail with their documented code.
  *   4. Assert no `Cannot find module '@peac/<private>'` error: this catches
  *      regressions where a published package picks up a runtime dependency
  *      on a workspace-private package (which would 404 on external install).
@@ -39,7 +40,7 @@
  *   node scripts/release/pack-install-smoke.mjs --package @peac/kernel
  */
 
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -113,8 +114,46 @@ function runInstalledCliBin(tmpDir, args) {
 }
 
 /**
+ * Decode and verify the sample records that the installed bin generates.
+ * Returns the problems found.
+ */
+function checkCliSamples(tmpDir) {
+  const problems = [];
+  const dir = join(tmpDir, 'samples');
+  runInstalledCliBin(tmpDir, ['samples', 'generate', '-o', dir]);
+  const keys = ['--public-key', join(dir, 'bundles', 'sandbox-jwks.json')];
+
+  const record = join(dir, 'valid', 'basic-record.jws');
+  const decoded = runInstalledCliBin(tmpDir, ['decode', record]);
+  if (!decoded.includes('   type: org.peacprotocol/access') || decoded.includes('undefined')) {
+    problems.push(`peac decode printed unexpected claims: ${decoded}`);
+  }
+  runInstalledCliBin(tmpDir, ['verify', record, ...keys]);
+
+  const invalid = readdirSync(join(dir, 'invalid'));
+  if (invalid.length === 0) problems.push('peac samples generate wrote no invalid sample');
+  for (const file of invalid) {
+    const id = file.replace(/\.jws$/, '');
+    const { expectedError } = JSON.parse(
+      runInstalledCliBin(tmpDir, ['samples', '--json', 'show', id])
+    );
+    try {
+      runInstalledCliBin(tmpDir, ['verify', join(dir, 'invalid', file), ...keys]);
+      problems.push(`peac verify accepted the invalid sample '${id}'`);
+    } catch (err) {
+      const output = err.stdout?.toString() ?? '';
+      if (!output.includes(`Code: ${expectedError}\n`)) {
+        problems.push(`peac verify did not report ${expectedError} for '${id}': ${output}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
  * Installed-bin checks for @peac/cli. Returns an error message, or null when
- * the bin reports the packed version and lists every documented command.
+ * the bin reports the packed version, lists every documented command, and
+ * handles the sample records as documented.
  */
 function checkCliBin(tmpDir) {
   const installed = readJson(join(tmpDir, 'node_modules', '@peac', 'cli', 'package.json'));
@@ -136,6 +175,11 @@ function checkCliBin(tmpDir) {
     }
   } catch (err) {
     problems.push(`peac --help failed: ${err.stderr?.toString() || err.message}`);
+  }
+  try {
+    problems.push(...checkCliSamples(tmpDir));
+  } catch (err) {
+    problems.push(`sample record check failed: ${err.stderr?.toString() || err.message}`);
   }
   return problems.length > 0 ? problems.join('; ') : null;
 }

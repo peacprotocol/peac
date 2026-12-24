@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `0.0.0-unknown`. The pack-install smoke now runs the bin installed from the
   packed tarball and checks that it reports the package version and lists every
   documented command.
+- `@peac/cli`: `peac decode`, and `peac verify` without `--public-key`, read
+  records in the current format. Both failed on them with a type error after
+  printing legacy receipt fields. `peac verify` checks such a record with the key
+  its issuer publishes. The output for legacy payment receipts is unchanged, except
+  that control and formatting characters in printed values and messages are escaped.
+- `@peac/cli`: the invalid records that `peac samples generate` writes are in the
+  current format, and each fails verification with the code it documents
+  (`future-iat` with `E_NOT_YET_VALID`, `missing-iss` with `E_INVALID_FORMAT`).
+  The `expired` sample is removed, because records in the current format do not
+  expire.
 - `@peac/adapter-x402`: `fromX402SettlementObservation()` refuses an x402
   settlement response that does not report a completed settlement: a failed,
   pending or malformed response, a success with an empty transaction, or a

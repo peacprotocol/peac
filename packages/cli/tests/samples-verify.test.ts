@@ -1,7 +1,7 @@
 /**
  * Verifies that CLI-generated valid samples are current PEAC signed
- * interaction records that pass local verification, and that invalid samples
- * remain rejection fixtures.
+ * interaction records that pass local verification, and that each invalid
+ * sample fails with the code it documents.
  *
  * Spawns the built CLI (`samples generate`) and checks the generated records
  * programmatically with verifyLocal() against the generated sandbox JWKS, so
@@ -25,9 +25,16 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyLocal } from '@peac/protocol';
 import { jwkToPublicKeyBytes, decode } from '@peac/crypto';
+import {
+  getSampleById,
+  getSamples,
+  type RejectionSampleDefinition,
+} from '../src/lib/samples-loader.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = join(__dirname, '..', 'dist', 'index.cjs');
+const REPO_ROOT = join(__dirname, '..', '..', '..');
+const SAMPLES_DIR = join(REPO_ROOT, 'specs', 'conformance', 'samples');
 
 const UUIDV7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -103,16 +110,48 @@ describe('CLI-generated samples align with local verification', () => {
     expect(files.includes('long-expiry.jws')).toBe(false);
   });
 
-  it('invalid samples remain rejection fixtures', async () => {
+  it('every invalid sample is a current-format record that fails with its expected code', async () => {
     const publicKey = publicKeyFrom(dir);
     const invalidDir = join(dir, 'invalid');
     const files = readdirSync(invalidDir).filter((f) => f.endsWith('.jws'));
-    expect(files.length).toBeGreaterThanOrEqual(1);
+    expect(files.sort()).toEqual(['future-iat.jws', 'missing-iss.jws']);
     for (const f of files) {
       const jws = readFileSync(join(invalidDir, f), 'utf8').trim();
+      expect(decode(jws).header.typ, f).toBe('interaction-record+jwt');
+      const sample = getSampleById(f.replace('.jws', ''), SAMPLES_DIR) as RejectionSampleDefinition;
       const result = await verifyLocal(jws, publicKey);
       expect(result.valid, `${f} must be rejected`).toBe(false);
+      if (!result.valid) expect(result.code, f).toBe(sample.expectedError);
     }
+  });
+
+  it('an invalid sample has no other fault than the one it names', async () => {
+    const publicKey = publicKeyFrom(dir);
+    const read = (id: string) => readFileSync(join(dir, 'invalid', `${id}.jws`), 'utf8').trim();
+
+    const future = read('future-iat');
+    const { payload } = decode<{ iat: number }>(future);
+    expect((await verifyLocal(future, publicKey, { now: payload.iat })).valid).toBe(true);
+
+    const missing = await verifyLocal(read('missing-iss'), publicKey);
+    expect(missing.valid).toBe(false);
+    if (!missing.valid) {
+      const issues = missing.details?.issues ?? [];
+      expect(issues.map((issue) => issue.path)).toEqual(['iss']);
+    }
+  });
+
+  it('the embedded samples match the ones in specs/conformance/samples', () => {
+    const show = (cwd: string, id: string) => {
+      const { category, format, input, claims, expectedError } = JSON.parse(
+        execFileSync('node', [CLI_PATH, 'samples', '--json', 'show', id], { cwd, encoding: 'utf8' })
+      );
+      return { category, format, input, claims, expectedError };
+    };
+    const ids = getSamples(SAMPLES_DIR).map((s) => s.id);
+    expect(ids).toHaveLength(7);
+    // The working directory selects the source: the repository, or none.
+    for (const id of ids) expect(show(tmpdir(), id), id).toEqual(show(REPO_ROOT, id));
   });
 
   it('--now sets occurred_at (event time), not iat (issuance time)', () => {
