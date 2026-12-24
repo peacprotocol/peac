@@ -28,6 +28,7 @@ import { sha256Hex } from '@peac/crypto';
 import { VERIFIER_LIMITS } from '@peac/kernel';
 
 import { fetchJwksSafe } from './fetch-safe.js';
+import { jwkEntryProblem } from './key-entry.js';
 import type { FetchSafeOptions, FetchSafeFailure, ResolverHttpErrorCode } from './types.js';
 
 export type JwksResolveSuccess = {
@@ -85,28 +86,23 @@ function fail(code: ResolverHttpErrorCode, origin: string): JwksResolveFailure {
   };
 }
 
-function isJwk(value: unknown): value is JWK {
-  if (typeof value !== 'object' || value === null) return false;
-  const obj = value as Record<string, unknown>;
-  return typeof obj.kty === 'string' && typeof obj.crv === 'string' && typeof obj.x === 'string';
-}
-
 /**
  * Validate JWKS body shape locally. `@peac/jwks-cache` does not export a
  * standalone validator; the relevant logic is internal to `resolveKey`.
  *
- * Rules: object with a `keys` array; `keys.length` <= `VERIFIER_LIMITS.maxJwksKeys`;
- * each key has `kty`, `crv`, `x` strings.
+ * Rules: object with a `keys` array; `keys.length` <= `VERIFIER_LIMITS.maxJwksKeys`
+ * (counting every entry). Each entry is checked with `jwkEntryProblem`, the
+ * same rule the protocol package applies; entries that fail are skipped one
+ * by one. A set whose every entry fails the check is invalid.
  */
 export function validateJwksShape(body: unknown): JWKS | null {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
   const obj = body as Record<string, unknown>;
   if (!Array.isArray(obj.keys)) return null;
   if (obj.keys.length > VERIFIER_LIMITS.maxJwksKeys) return null;
-  for (const key of obj.keys) {
-    if (!isJwk(key)) return null;
-  }
-  return { keys: obj.keys as JWK[] };
+  const keys = obj.keys.filter((key: unknown) => jwkEntryProblem(key) === null) as JWK[];
+  if (obj.keys.length > 0 && keys.length === 0) return null;
+  return { keys };
 }
 
 /**

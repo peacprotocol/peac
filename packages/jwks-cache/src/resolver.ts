@@ -15,6 +15,7 @@ import { ErrorCodes, JwksError } from './errors.js';
 import { validateUrl } from './security.js';
 import { fetchKeyDocument } from './fetch.js';
 import { InMemoryCache, buildCacheKey, parseCacheControlMaxAge } from './cache.js';
+import { jwkEntryProblem } from './key-entry.js';
 
 const DEFAULT_TTL_SECONDS = 3600; // 1 hour
 const MAX_TTL_SECONDS = 86400; // 24 hours
@@ -52,7 +53,8 @@ export function createResolver(options: ResolverOptions = {}): JwksKeyResolver {
   const inflight = new Map<string, Promise<ResolvedKey | null>>();
 
   return async (issuer: string, keyid: string): Promise<SignatureVerifier | null> => {
-    const flightKey = `${issuer}:${keyid}`;
+    // Discovery depends only on the issuer's origin and the key id
+    const flightKey = JSON.stringify([new URL(issuer).origin, keyid]);
     const existing = inflight.get(flightKey);
     if (existing) {
       const resolvedKey = await existing;
@@ -93,6 +95,9 @@ export function createResolver(options: ResolverOptions = {}): JwksKeyResolver {
  * 1. /.well-known/jwks
  * 2. /keys?keyID=<kid>
  * 3. /.well-known/jwks.json (fallback)
+ *
+ * Key entries that fail the key entry check are skipped and listed in one
+ * console warning per resolution (index and reason only, no key material).
  */
 export async function resolveKey(
   issuer: string,
@@ -114,15 +119,38 @@ export async function resolveKey(
   > &
     Pick<ResolverOptions, 'isAllowedHost'>
 ): Promise<ResolvedKey | null> {
+  const skipped: string[] = [];
+  try {
+    return await discoverKey(issuer, keyid, options, skipped);
+  } finally {
+    if (skipped.length > 0) {
+      console.warn(
+        `[peac:jwks] Skipped ${skipped.length} invalid JWKS entr${skipped.length === 1 ? 'y' : 'ies'} for ${new URL(issuer).origin} (${skipped.join('; ')})`
+      );
+    }
+  }
+}
+
+/**
+ * Discovery for resolveKey(); records each skipped key entry in `skipped`.
+ */
+async function discoverKey(
+  issuer: string,
+  keyid: string,
+  options: Parameters<typeof resolveKey>[2],
+  skipped: string[]
+): Promise<ResolvedKey | null> {
   const { cache, isAllowedHost, allowLocalhost, allowStale, maxStaleAgeSeconds } = options;
 
   // Normalize issuer to origin
   const issuerOrigin = new URL(issuer).origin;
   const cacheKey = buildCacheKey(issuerOrigin, keyid);
 
-  // Check cache first
+  // Check cache first. Only a key that carries the requested kid is cached or
+  // read from the cache.
+  const isRequestedKey = (entry: { jwk: JWK }): boolean => entry.jwk.kid === keyid;
   const cached = await cache.get(cacheKey);
-  if (cached) {
+  if (cached && isRequestedKey(cached)) {
     return {
       jwk: cached.jwk,
       source: '/.well-known/jwks',
@@ -154,6 +182,7 @@ export async function resolveKey(
   ];
 
   const errors: Error[] = [];
+  let readKeySet = false;
 
   for (const path of paths) {
     try {
@@ -178,11 +207,18 @@ export async function resolveKey(
       let jwk: JWK | null = null;
 
       if (path.isSingleKey) {
-        // Single key endpoint returns JWK directly
-        jwk = validateJwk(data);
+        // Single key endpoint returns JWK directly; when a kid was requested,
+        // the key must carry that kid
+        jwk = validateJwk(data, (problem) => skipped.push(`${path.source}: ${problem}`));
+        if (jwk !== null && keyid !== '' && jwk.kid !== keyid) {
+          jwk = null;
+        }
       } else {
         // JWKS endpoint returns key set
-        const jwks = validateJwks(data, options.maxKeys);
+        const jwks = validateJwks(data, options.maxKeys, (index, problem) =>
+          skipped.push(`${path.source} #${index}: ${problem}`)
+        );
+        readKeySet = true;
         jwk = findKey(jwks, keyid);
       }
 
@@ -201,11 +237,10 @@ export async function resolveKey(
 
       // Cache the key
       const now = Math.floor(Date.now() / 1000);
-      await cache.set(cacheKey, {
-        jwk,
-        expiresAt: now + ttl,
-        etag: result.headers.get('etag') ?? undefined,
-      });
+      const entry = { jwk, expiresAt: now + ttl, etag: result.headers.get('etag') ?? undefined };
+      if (isRequestedKey(entry)) {
+        await cache.set(cacheKey, entry);
+      }
 
       return {
         jwk,
@@ -218,7 +253,8 @@ export async function resolveKey(
     }
   }
 
-  // All paths failed -- try stale fallback if allowed.
+  // All paths failed -- try stale fallback if allowed. A key that is missing
+  // from a key set that could be read is not served from the cache.
   // Only fall back on transient network errors. Fail closed on security policy
   // violations (SSRF), semantic errors (invalid JWKS, too many keys, too large),
   // and parse failures -- these indicate the server is misconfigured or
@@ -231,11 +267,17 @@ export async function resolveKey(
         e instanceof JwksError &&
         (e.code === ErrorCodes.JWKS_FETCH_FAILED || e.code === ErrorCodes.JWKS_TIMEOUT)
     );
-    if (allowStale && allTransient && 'getStale' in cache && typeof cache.getStale === 'function') {
+    if (
+      allowStale &&
+      allTransient &&
+      !readKeySet &&
+      'getStale' in cache &&
+      typeof cache.getStale === 'function'
+    ) {
       const staleEntry = await (
         cache as { getStale: (k: string) => Promise<typeof cached> }
       ).getStale(cacheKey);
-      if (staleEntry) {
+      if (staleEntry && isRequestedKey(staleEntry)) {
         const now = Math.floor(Date.now() / 1000);
         const staleAge = now - staleEntry.expiresAt;
         if (staleAge >= 0 && staleAge <= maxStaleAgeSeconds) {
@@ -267,31 +309,37 @@ export async function resolveKey(
 /**
  * Validate and extract JWK from response data.
  */
-function validateJwk(data: unknown): JWK | null {
-  if (!data || typeof data !== 'object') {
+function validateJwk(data: unknown, onProblem?: (problem: string) => void): JWK | null {
+  // Same entry rule as @peac/protocol (see key-entry.ts)
+  const problem = jwkEntryProblem(data);
+  if (problem !== null) {
+    onProblem?.(problem);
     return null;
   }
 
-  const jwk = data as Record<string, unknown>;
-
-  if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || typeof jwk.x !== 'string') {
-    return null;
-  }
+  const jwk = data as JWK;
 
   return {
     kty: jwk.kty,
     crv: jwk.crv,
     x: jwk.x,
-    kid: typeof jwk.kid === 'string' ? jwk.kid : undefined,
-    use: typeof jwk.use === 'string' ? jwk.use : undefined,
-    alg: typeof jwk.alg === 'string' ? jwk.alg : undefined,
+    kid: jwk.kid,
+    use: jwk.use,
+    alg: jwk.alg,
   };
 }
 
 /**
- * Validate JWKS structure.
+ * Validate JWKS structure and keep the usable key entries.
+ *
+ * Entries that fail the key entry check are skipped one by one; they do not
+ * make the whole set invalid. The key count limit applies to every entry.
  */
-function validateJwks(data: unknown, maxKeys: number): JWKS {
+function validateJwks(
+  data: unknown,
+  maxKeys: number,
+  onSkipped?: (index: number, problem: string) => void
+): JWKS {
   if (!data || typeof data !== 'object') {
     throw new JwksError(ErrorCodes.JWKS_INVALID, 'Invalid JWKS structure');
   }
@@ -309,7 +357,15 @@ function validateJwks(data: unknown, maxKeys: number): JWKS {
     );
   }
 
-  return { keys: jwks.keys as JWK[] };
+  const keys: JWK[] = [];
+  jwks.keys.forEach((entry: unknown, index: number) => {
+    const jwk = validateJwk(entry, (problem) => onSkipped?.(index, problem));
+    if (jwk !== null) {
+      keys.push(jwk);
+    }
+  });
+
+  return { keys };
 }
 
 /**
@@ -318,7 +374,7 @@ function validateJwks(data: unknown, maxKeys: number): JWKS {
 function findKey(jwks: JWKS, keyid: string): JWK | null {
   for (const key of jwks.keys) {
     if (key.kid === keyid) {
-      return validateJwk(key);
+      return key;
     }
   }
   return null;

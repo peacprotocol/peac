@@ -103,7 +103,8 @@ export interface ResolverOptions {
   /**
    * Allow serving stale cached keys when fetch fails (default: false).
    * When true, expired cache entries are served as a fallback if all
-   * discovery paths fail, up to maxStaleAgeSeconds past expiry.
+   * discovery paths fail, up to maxStaleAgeSeconds past expiry. A key that is
+   * missing from a key set that could be read is not served.
    */
   allowStale?: boolean;
   /**

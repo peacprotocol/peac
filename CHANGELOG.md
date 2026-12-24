@@ -116,6 +116,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issuer-configuration connection deadline applies to one TLS connection opened
   and closed before the request, and the request then uses the address that
   connection reached.
+- `@peac/jwks-cache`: key entries are checked with the same rules as
+  `@peac/protocol`; entries that fail the check are skipped and listed in one
+  console warning per key resolution. A key from the `/keys` endpoint must carry
+  the requested `kid`.
+- `@peac/jwks-cache`: lookups in progress and cached keys are matched by issuer
+  origin and key id. With `allowStale`, an expired key is used only when no key
+  set could be read, as documented.
 - Docs: the edge deployment guides name the settings the workers read
   (`UNSAFE_ALLOW_ANY_ISSUER` and the other `UNSAFE_*` overrides, `PMUSER_`
   variables on Akamai, lowercase store keys on Fastly), the reference API
