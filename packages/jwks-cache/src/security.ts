@@ -1,8 +1,10 @@
 /**
- * SSRF protection for JWKS fetching.
+ * URL checks for JWKS fetching.
  *
- * Edge runtimes cannot reliably block private IPs via DNS resolution.
- * This module implements what IS possible at the edge.
+ * These checks look at the URL only: scheme, localhost names, IP literals and
+ * the optional host allowlist. The addresses a host name resolves to are
+ * checked separately, at fetch time, where the runtime allows it (see
+ * fetch.ts).
  */
 
 import { ErrorCodes, JwksError } from './errors.js';
@@ -60,7 +62,7 @@ export function validateUrl(
 /**
  * Check if hostname is localhost variant.
  */
-function isLocalhostHost(hostname: string): boolean {
+export function isLocalhostHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   return (
     lower === 'localhost' ||
@@ -94,7 +96,10 @@ function isLiteralIp(hostname: string): boolean {
 }
 
 /**
- * Check if hostname is a metadata IP.
+ * Check if hostname is a link-local (cloud metadata) IPv4 literal.
+ *
+ * Looks at the string only. Resolved addresses are checked when keys are
+ * fetched (see fetch.ts).
  */
 export function isMetadataIp(hostname: string): boolean {
   // AWS/GCP/Azure metadata service

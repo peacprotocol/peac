@@ -64,8 +64,11 @@ size before invoking the JWS decoder.
 These apply to every code path that fetches a remote resource:
 issuer-config (`/.well-known/peac-issuer.json`), JWKS, `peac.txt`, and
 `receipt_url`. They are enforced by
-[`@peac/net-node`](../../packages/net/node/) and
-[`@peac/jwks-cache`](../../packages/jwks-cache/).
+[`@peac/net-node`](../../packages/net/node/),
+[`@peac/jwks-cache`](../../packages/jwks-cache/) and
+[`@peac/protocol`](../../packages/protocol/) (`ssrfSafeFetch`, used by its
+key resolution, pointer fetch, and the `fetchIssuerConfig` and
+`fetchPolicyManifest` discovery helpers).
 
 | Invariant                        | Value     | Constant                                                                                                              | Test                                                                                                                     |
 | -------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -122,6 +125,17 @@ verification path. Some discovery call sites currently use the
 matching literal value; this document records the resource-limit
 contract, not a source refactor.
 
+In `@peac/protocol`, `fetchIssuerConfig` applies the 10,000 ms
+issuer-config value to the whole fetch (name lookups, every redirect hop
+and the body), a 5,000 ms deadline to establish each connection on
+Node.js, Bun and Deno 2, and a 64 KiB cap (`ISSUER_CONFIG.maxBytes`).
+`fetchPolicyManifest` applies 5,000 ms to the whole of each of its two
+fetches and the 256 KiB `peac.txt` cap. `resolveJWKS` fetches the issuer
+configuration and the JWKS with the 5,000 ms verifier default per
+request and refuses a response whose HTTP status is not 2xx. In every
+case the size cap covers the whole response body, and a larger body is
+abandoned while it streams.
+
 ## SSRF policy
 
 The default SSRF policy in
@@ -148,9 +162,9 @@ literal does not bypass the check.
 
 The same policy applies to issuer-config fetch, JWKS fetch, `peac.txt`
 discovery, and `receipt_url` resolution. There is no opt-in toggle for
-allowing private ranges in the default deployment shape; opt-in is an
-explicit flag (`PEAC_ALLOW_PRIVATE_NET=true`) intended for
-self-contained development environments only.
+allowing private ranges in the default deployment shape. For
+development, `@peac/jwks-cache`'s `allowLocalhost` option permits plain
+HTTP and loopback answers for `localhost` names only.
 
 | Invariant                               | Test                                                                                                     |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -159,6 +173,57 @@ self-contained development environments only.
 | Reject DNS-resolved private addresses   | [`packages/net/node/tests/ssrf-expansion.test.ts`](../../packages/net/node/tests/ssrf-expansion.test.ts) |
 | Reject IDNA-encoded localhost           | same                                                                                                     |
 | Cloud-metadata IP detection             | [`packages/jwks-cache/tests/security.test.ts`](../../packages/jwks-cache/tests/security.test.ts)         |
+
+### Where each check runs (informative)
+
+- **Resolved address.** On Node.js, Bun and Deno 2 (runtimes that
+  report `process.versions.node` and provide `process.getBuiltinModule`),
+  `@peac/protocol` (`ssrfSafeFetch`) and `@peac/jwks-cache` resolve the
+  host name once, require every address in the answer to be a global
+  unicast address, and connect only to those addresses. Where the fetch
+  goes through the runtime's `fetch()` instead (browsers, Deno without
+  `process.getBuiltinModule`, and edge runtimes such as Cloudflare
+  Workers, Vercel Edge, Fastly Compute and Akamai EdgeWorkers; both
+  packages detect these the same way, including Workers with Node.js
+  compatibility), the name is resolved inside `fetch()` and the resolved
+  address is not checked; only the URL is (HTTPS, and IP-literal hosts,
+  which `@peac/protocol` judges by the same address policy and
+  `@peac/jwks-cache` refuses outright). There, use the platform's egress
+  controls and, in `@peac/jwks-cache`, a host allowlist
+  (`isAllowedHost`). `@peac/net-node` runs on Node.js only.
+- **NAT64 prefixes.** `@peac/protocol`, `@peac/jwks-cache` and
+  `@peac/net-node` judge an address under the well-known NAT64 prefix
+  `64:ff9b::/96` by the IPv4 address it embeds. An address under a
+  network-specific NAT64 prefix that an operator configures is treated
+  as a global IPv6 address, even when it embeds a private IPv4 address.
+- **Ports.** `@peac/protocol` and `@peac/jwks-cache` refuse a URL whose
+  port is on the WHATWG Fetch bad-port list
+  ([Fetch Standard, port blocking](https://fetch.spec.whatwg.org/#port-blocking))
+  before any name lookup, on every runtime. `@peac/net-node` applies its
+  own port blocklist (`DANGEROUS_PORTS`), which is a different list.
+- **Credentials.** `@peac/protocol` refuses a URL that contains a user
+  name or password, as the first URL and as a redirect target, before any
+  name lookup. `@peac/jwks-cache` uses only the origin of the issuer URL.
+- **Redirects.** The discovery helpers in `@peac/protocol`
+  (`fetchIssuerConfig`, `fetchPolicyManifest` and the deprecated
+  `fetchDiscovery`) follow up to three redirects
+  (`VERIFIER_LIMITS.maxRedirects`), as `docs/specs/PEAC-ISSUER.md`
+  section 9.2 describes: every hop gets the same URL, port and
+  resolved-address checks as the first request, an https-to-http hop is
+  refused, and cross-origin hops are allowed; `fetchIssuerConfig` still
+  requires the config's `issuer` to be the requested issuer. The key
+  and pointer fetches in `@peac/protocol` (`resolveJWKS`, pointer fetch)
+  and every key fetch in `@peac/jwks-cache` follow no redirects; a
+  redirect response fails the fetch. (`ssrfSafeFetch` follows redirects
+  only when a caller passes `allowRedirects: true`; its default is
+  `VERIFIER_NETWORK.allowRedirects`, which is `false`.)
+  `@peac/net-node` follows same-origin redirects up to
+  `DEFAULT_MAX_REDIRECTS`.
+- **Size and time.** In `@peac/protocol` and `@peac/jwks-cache` the
+  size cap and the deadline cover the whole response body on every
+  runtime; a larger body is abandoned while it streams. For the
+  `@peac/protocol` discovery helpers, one deadline also covers name
+  lookups and every redirect hop.
 
 ## Cache-isolation policy
 
@@ -190,9 +255,15 @@ and returns RFC 9457 Problem Details:
    caps applied to the decoded claim object before schema parse.
 4. Schema parse — Zod schemas reject unknown extensions or shape drift.
 5. Signature verify — Ed25519 against a key resolved through:
-   - `iss` -> `/.well-known/peac-issuer.json` (timeout 5,000 ms,
-     SSRF-checked) -> `jwks_uri` -> JWKS (timeout 5,000 ms, max 100
-     keys, TTL 60-86,400 s, SSRF-checked).
+   - for an allowlisted issuer, or for any issuer when issuer discovery
+     is turned on (`PEAC_ISSUER_DISCOVERY=true`), `resolveKey` from
+     `@peac/jwks-cache`, which tries `<iss>/.well-known/jwks`,
+     `<iss>/keys?keyID=<kid>` and `<iss>/.well-known/jwks.json` in turn
+     (timeout 5,000 ms per fetch, max 100 keys, TTL 60-86,400 s, address
+     checks on Node.js, no redirects). This path does not read
+     `/.well-known/peac-issuer.json`; `resolveJWKS` in `@peac/protocol`
+     is the implementation of `iss` -> `/.well-known/peac-issuer.json`
+     -> `jwks_uri` -> JWKS (5,000 ms per fetch, max 20 keys).
    - or a caller-supplied `public_key` (no network).
 6. Temporal validity — `iat` / `nbf` / `exp` against current time
    with 60 s skew tolerance.
@@ -219,9 +290,13 @@ NOT skip any layer's cap.
   (`commerce.finality_synthesis_blocked`) on any attempt to do so. See
   [`docs/specs/COMMERCE-EVIDENCE.md`](COMMERCE-EVIDENCE.md).
 - **Discovery and JWKS**: `peac.txt`, issuer-config, and JWKS fetches
-  share the same SSRF policy, redirect cap, and timeout class. JWKS
-  responses also pass through the kid-reuse detection and key-count
-  caps. See [`docs/specs/PEAC-ISSUER.md`](PEAC-ISSUER.md) and
+  share the same SSRF policy. The `@peac/protocol` discovery helpers
+  follow up to three checked redirects; JWKS fetches in
+  `@peac/protocol` and `@peac/jwks-cache` follow none; `@peac/net-node`,
+  used by `peac discover`, follows same-origin redirects up to its cap.
+  Timeouts follow the classes above. JWKS responses also pass through
+  the kid-reuse detection and key-count caps. See
+  [`docs/specs/PEAC-ISSUER.md`](PEAC-ISSUER.md) and
   [`docs/specs/PEAC-TXT.md`](PEAC-TXT.md).
 - **Header-carrier surfaces**: the `PEAC-Receipt` HTTP header carries
   a compact JWS only. Per-RFC HTTP-header byte budgets apply

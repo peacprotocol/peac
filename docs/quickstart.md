@@ -83,11 +83,14 @@ pnpm install && pnpm build
 
 The verifier and networking layer include SSRF protection by default:
 
-- **HTTPS only** (http allowed only for localhost/127.0.0.1)
-- **Private IP blocking** (unless `PEAC_ALLOW_PRIVATE_NET=true`)
-- **Size limits** (max 256 KiB per source)
-- **Timeout limits** (max 150ms per fetch, 250ms total)
-- **Redirect limits** (max 3 same-scheme redirects)
+- **HTTPS only** (`@peac/jwks-cache` permits plain HTTP for `localhost` names only with its development `allowLocalhost` option)
+- **Private and special-purpose address blocking**: on Node.js, Bun and Deno 2 every address a host name resolves to is checked before connecting; where the runtime's `fetch()` resolves names (edge runtimes, browsers), only the URL is checked
+- **Bad ports refused**: ports on the WHATWG Fetch bad-port list (`@peac/protocol`, `@peac/jwks-cache`)
+- **Size limits** on every response body (for example 64 KiB for issuer configuration, 256 KiB for `peac.txt`)
+- **Timeout limits** covering the whole response (5,000 ms for verifier fetches, 10,000 ms for `fetchIssuerConfig`)
+- **Redirects**: none for key and pointer fetches in `@peac/protocol` and `@peac/jwks-cache`; up to three, each checked like the first request, for the `@peac/protocol` discovery helpers
+
+See [Resource limits](specs/RESOURCE-LIMITS.md) for the detail per package and runtime.
 
 ## Next Steps
 

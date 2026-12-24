@@ -501,6 +501,50 @@ describe('resolveJWKS (strict discovery)', () => {
   });
 
   // ------------------------------------------------------------------
+  // HTTP status: only a 2xx response is parsed
+  // ------------------------------------------------------------------
+
+  it.each([301, 304, 404, 500])(
+    'refuses an issuer config served with status %i before parsing it',
+    async (status) => {
+      mockSsrfSafeFetch.mockResolvedValueOnce(okResponse(VALID_ISSUER_CONFIG, status));
+
+      const result = await resolveJWKS('https://api.example.com');
+
+      expect(result).toMatchObject({ ok: false, code: 'E_VERIFY_ISSUER_CONFIG_MISSING' });
+      if (!result.ok) {
+        expect(result.message).toContain(`HTTP ${status}`);
+      }
+      expect(mockFetchJWKSSafe).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([302, 404, 500])(
+    'refuses a JWKS served with status %i even when the body is a valid JWKS',
+    async (status) => {
+      mockSsrfSafeFetch.mockResolvedValueOnce(okResponse(VALID_ISSUER_CONFIG));
+      mockFetchJWKSSafe.mockResolvedValueOnce(okResponse(VALID_JWKS, status));
+
+      const result = await resolveJWKS('https://api.example.com');
+
+      expect(result).toMatchObject({ ok: false, code: 'E_VERIFY_KEY_FETCH_FAILED' });
+      if (!result.ok) {
+        expect(result.message).toContain(`HTTP ${status}`);
+      }
+      expect(getJWKSCacheSize()).toBe(0);
+    }
+  );
+
+  it('accepts any 2xx status for both documents', async () => {
+    mockSsrfSafeFetch.mockResolvedValueOnce(okResponse(VALID_ISSUER_CONFIG, 203));
+    mockFetchJWKSSafe.mockResolvedValueOnce(okResponse(VALID_JWKS, 299));
+
+    const result = await resolveJWKS('https://api.example.com');
+
+    expect(result.ok).toBe(true);
+  });
+
+  // ------------------------------------------------------------------
   // E_VERIFY_JWKS_TOO_MANY_KEYS
   // ------------------------------------------------------------------
 

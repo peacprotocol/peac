@@ -214,28 +214,26 @@ PEAC-Error: E_TAP_SIGNATURE_INVALID
 
 ### SSRF Protection
 
-JWKS fetching includes SSRF guards:
+JWKS fetching (`@peac/jwks-cache`) applies these checks:
 
-- Block private IP ranges (10.0.0.0/8, 192.168.0.0/16, 127.0.0.1)
-- Block metadata URLs (169.254.169.254)
-- Enforce HTTPS (except localhost)
-- 5-second timeout
+- HTTPS only; IP-literal hosts (such as `169.254.169.254` or `10.0.0.1`) and `localhost` names are refused
+- Only hosts from `ISSUER_ALLOWLIST` are fetched, unless `UNSAFE_ALLOW_ANY_ISSUER` is set (development only)
+- Ports on the WHATWG Fetch bad-port list are refused
+- Redirects are not followed
+- 5-second timeout and 1 MB size limit, both covering the whole response body
 
-### UNSAFE_DEV_MODE
+Workers resolve host names inside `fetch()`, so the package cannot check the address a host name resolves to. Keep `ISSUER_ALLOWLIST` to the issuers you expect.
 
-For development only. **NEVER use in production.**
+### Development Overrides
+
+For development only. **NEVER use in production.** The worker reads three overrides; each is off unless set to `"true"`, `"1"` or `"yes"`:
 
 ```toml
-[vars.dev]
-MODE = "unsafe_no_tap"
-UNSAFE_DEV_MODE = "true"
+[env.dev.vars]
+UNSAFE_ALLOW_ANY_ISSUER = "true"   # accept any issuer; keys can be fetched from any host
+UNSAFE_ALLOW_UNKNOWN_TAGS = "true" # accept unknown TAP tags
+UNSAFE_ALLOW_NO_REPLAY = "true"    # accept nonces without a replay store
 ```
-
-Enables:
-
-- Bypass TAP validation
-- Skip issuer allowlist
-- Detailed error messages (includes sensitive data)
 
 ## Security and Operations
 
@@ -280,7 +278,7 @@ Enables:
 
 **Fail-Open (Explicit Opt-In):**
 
-- `UNSAFE_DEV_MODE=true` → bypass all validation (development only)
+- `UNSAFE_ALLOW_ANY_ISSUER=true` → accept any issuer and fetch keys from any host (development only)
 - `UNSAFE_ALLOW_UNKNOWN_TAGS=true` → accept unknown TAP tags
 - `UNSAFE_ALLOW_NO_REPLAY=true` → accept nonces without replay protection
 
@@ -428,7 +426,7 @@ ISSUER_ALLOWLIST = "https://issuer.example.com"
 - [ ] `MODE` set to `tap_only` (not `unsafe_no_tap`)
 - [ ] `ISSUER_ALLOWLIST` contains trusted issuers only
 - [ ] D1 replay database created and schema applied
-- [ ] `UNSAFE_DEV_MODE` NOT set (or set to `"false"`)
+- [ ] `UNSAFE_ALLOW_ANY_ISSUER`, `UNSAFE_ALLOW_UNKNOWN_TAGS` and `UNSAFE_ALLOW_NO_REPLAY` NOT set (or set to `"false"`)
 - [ ] Alerts configured (error rate, latency, JWKS failures)
 - [ ] Staging deployment tested with production-like traffic
 - [ ] Rollback plan documented

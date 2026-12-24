@@ -52,6 +52,13 @@ Create `bundle.json`:
 
 ### 4. Configure Environment Variables
 
+The worker reads its issuer allowlist, bypass paths and development overrides from Property Manager user-defined variables, through `request.getVariable()`. In the property that runs the EdgeWorker, set:
+
+- `PMUSER_ISSUER_ALLOWLIST` (required): comma-separated trusted issuer URLs, for example `https://issuer1.example.com,https://issuer2.example.com`
+- `PMUSER_BYPASS_PATHS` (optional): comma-separated path patterns that skip verification
+
+The development overrides are listed under Development Overrides, below.
+
 Create EdgeKV namespace for configuration:
 
 ```bash
@@ -62,10 +69,6 @@ akamai edgekv create namespace peac_config --network production
 akamai edgekv init
 
 # Set configuration items
-akamai edgekv write \
-  peac_config default ISSUER_ALLOWLIST \
-  "https://issuer1.example.com,https://issuer2.example.com"
-
 akamai edgekv write \
   peac_config default MODE \
   "tap_only"
@@ -134,15 +137,9 @@ akamai edgeworkers activate <edgeworker-id> --network production --version <vers
 | `receipt_or_tap` | TAP or receipt accepted    | Migration period  |
 | `unsafe_no_tap`  | No TAP required (DEV ONLY) | Local development |
 
-### ISSUER_ALLOWLIST (Required)
+### PMUSER_ISSUER_ALLOWLIST (Required)
 
-Comma-separated list of trusted issuer URLs:
-
-```bash
-akamai edgekv write \
-  peac_config default ISSUER_ALLOWLIST \
-  "https://issuer1.example.com,https://issuer2.example.com"
-```
+Comma-separated list of trusted issuer URLs, set as the Property Manager user-defined variable `PMUSER_ISSUER_ALLOWLIST`, for example `https://issuer1.example.com,https://issuer2.example.com`.
 
 **CRITICAL:** Empty allowlist returns HTTP 500 (fail-closed security).
 
@@ -209,7 +206,7 @@ Content-Type: application/problem+json
 
 ### Fail-Closed Defaults
 
-- Empty `ISSUER_ALLOWLIST` → HTTP 500
+- Empty `PMUSER_ISSUER_ALLOWLIST` → HTTP 500
 - Unknown TAP tags → HTTP 400 (reject)
 - Missing replay protection when nonce present → HTTP 401
 
@@ -227,32 +224,23 @@ Content-Type: application/problem+json
 
 ### SSRF Protection
 
-JWKS fetching includes SSRF guards:
+JWKS fetching (`@peac/jwks-cache`) applies these checks:
 
-- Block private IP ranges (10.0.0.0/8, 192.168.0.0/16, 127.0.0.1)
-- Block metadata URLs (169.254.169.254)
-- Enforce HTTPS (except localhost)
-- 5-second timeout
+- HTTPS only; IP-literal hosts (such as `169.254.169.254` or `10.0.0.1`) and `localhost` names are refused
+- Only hosts from `PMUSER_ISSUER_ALLOWLIST` are fetched, unless `PMUSER_UNSAFE_ALLOW_ANY_ISSUER` is set (development only)
+- Ports on the WHATWG Fetch bad-port list are refused
+- Redirects are not followed
+- 5-second timeout and 1 MB size limit, both covering the whole response body
 
-### UNSAFE_DEV_MODE
+EdgeWorkers resolve host names inside `fetch()`, so the package cannot check the address a host name resolves to. Keep `PMUSER_ISSUER_ALLOWLIST` to the issuers you expect.
 
-For development only. **NEVER use in production.**
+### Development Overrides
 
-```bash
-akamai edgekv write \
-  peac_config default MODE \
-  "unsafe_no_tap"
+For development only. **NEVER use in production.** The worker reads three Property Manager user-defined variables; each is off unless set to `true`, `1` or `yes`:
 
-akamai edgekv write \
-  peac_config default UNSAFE_DEV_MODE \
-  "true"
-```
-
-Enables:
-
-- Bypass TAP validation
-- Skip issuer allowlist
-- Detailed error messages (includes sensitive data)
+- `PMUSER_UNSAFE_ALLOW_ANY_ISSUER`: accept any issuer; keys can be fetched from any host
+- `PMUSER_UNSAFE_ALLOW_UNKNOWN_TAGS`: accept unknown TAP tags
+- `PMUSER_UNSAFE_ALLOW_NO_REPLAY`: accept nonces without a replay store
 
 ## Performance
 
@@ -326,15 +314,9 @@ Configure alerts in Akamai Control Center:
 
 ### "HTTP 500: Empty issuer allowlist"
 
-**Cause:** `ISSUER_ALLOWLIST` not configured in EdgeKV.
+**Cause:** `PMUSER_ISSUER_ALLOWLIST` is not set in the property.
 
-**Fix:** Set `ISSUER_ALLOWLIST`:
-
-```bash
-akamai edgekv write \
-  peac_config default ISSUER_ALLOWLIST \
-  "https://issuer.example.com"
-```
+**Fix:** Set the Property Manager user-defined variable `PMUSER_ISSUER_ALLOWLIST`, for example to `https://issuer.example.com`, and activate the property.
 
 ### "HTTP 401: Replay protection required"
 
@@ -379,9 +361,9 @@ akamai edgekv init --namespace peac_replay
 ## Production Checklist
 
 - [ ] `MODE` set to `tap_only` (not `unsafe_no_tap`)
-- [ ] `ISSUER_ALLOWLIST` contains trusted issuers only
+- [ ] `PMUSER_ISSUER_ALLOWLIST` contains trusted issuers only
 - [ ] EdgeKV namespaces created (peac_config, peac_replay)
-- [ ] `UNSAFE_DEV_MODE` NOT set (or set to `"false"`)
+- [ ] `PMUSER_UNSAFE_ALLOW_ANY_ISSUER`, `PMUSER_UNSAFE_ALLOW_UNKNOWN_TAGS` and `PMUSER_UNSAFE_ALLOW_NO_REPLAY` NOT set (or set to `false`)
 - [ ] DataStream configured for log export
 - [ ] Alerts configured (error rate, latency, JWKS failures)
 - [ ] Staging deployment tested with production-like traffic
@@ -413,11 +395,8 @@ pnpm install
 akamai edgekv create namespace peac_config --network production
 akamai edgekv create namespace peac_replay --network production
 
-# Set configuration
-akamai edgekv write \
-  peac_config default ISSUER_ALLOWLIST \
-  "https://issuer.example.com"
-
+# Set configuration (the issuer allowlist is the Property Manager
+# variable PMUSER_ISSUER_ALLOWLIST; see step 4)
 akamai edgekv write \
   peac_config default MODE \
   "tap_only"

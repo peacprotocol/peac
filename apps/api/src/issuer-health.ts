@@ -7,10 +7,15 @@
  * Uses query parameter for issuer input (not path-encoded URL) to avoid
  * double-decoding, proxy normalization, and SSRF-adjacent parsing issues.
  *
- * SSRF protection: uses @peac/jwks-cache validateUrl() for HTTPS enforcement,
- * literal IP blocking, localhost blocking, and metadata IP detection.
- * Does NOT create a second fetch stack; uses validateUrl as the security
- * boundary, then makes minimal fetches with redirect: 'error' and timeouts.
+ * Outbound fetches: each URL first passes the @peac/jwks-cache URL checks
+ * (validateUrl: HTTPS only, no IP-literal or localhost hosts; and no
+ * 169.254.x host). These look at the URL string only. The fetch itself is
+ * @peac/protocol's ssrfSafeFetch, the fetch behind that package's key
+ * resolution and discovery helpers. On Node.js it refuses ports on the WHATWG
+ * Fetch bad-port list, requires every address the host name resolves to to be
+ * a global unicast address and connects only to those addresses, does not
+ * follow redirects, and applies a 5,000 ms deadline and a 64 KiB size cap to
+ * the whole response body.
  *
  * Rate limited independently (10 req/min per IP).
  */
@@ -19,6 +24,8 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 import { validateUrl, isMetadataIp } from '@peac/jwks-cache';
 import { MemoryRateLimitStore } from '@peac/middleware-core';
+import { fetchJWKSSafe, ssrfSafeFetch, type SSRFFetchResult } from '@peac/protocol';
+import { PEAC_ISSUER_CONFIG_MAX_BYTES } from '@peac/schema';
 import { toProblemDetails } from './error-catalog.js';
 
 const HEALTH_RATE_LIMIT = 10;
@@ -54,32 +61,41 @@ interface HealthResult {
 
 const healthCache = new Map<string, { result: HealthResult; expiresAt: number }>();
 
+type ProbeDocument = 'issuer-config' | 'jwks';
+
 /**
- * SSRF-safe fetch: validates URL through @peac/jwks-cache security layer,
- * then fetches with redirect: 'error' and timeout. No redirects followed.
+ * Fetch one probe document: URL checks first, then the vetted fetch (see the
+ * module comment). Returns the response whatever its HTTP status, or null
+ * when the URL is refused or the fetch is refused or fails.
  */
-async function ssrfSafeFetch(url: string): Promise<Response | null> {
-  // Validate through shared SSRF protection (HTTPS, no literal IPs, no localhost)
+async function probeFetch(url: string, document: ProbeDocument): Promise<SSRFFetchResult | null> {
+  // URL checks (string only): HTTPS, no literal IPs, no localhost names
   try {
     validateUrl(url, { allowLocalhost: false });
+    if (isMetadataIp(new URL(url).hostname)) {
+      return null;
+    }
   } catch {
-    return null;
-  }
-
-  // Additional metadata IP check
-  const parsed = new URL(url);
-  if (isMetadataIp(parsed.hostname)) {
     return null;
   }
 
   try {
-    return await fetch(url, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      redirect: 'error', // No redirects (prevents redirect-to-private-IP)
-    });
+    const result =
+      document === 'jwks'
+        ? await fetchJWKSSafe(url, { timeoutMs: FETCH_TIMEOUT_MS })
+        : await ssrfSafeFetch(url, {
+            timeoutMs: FETCH_TIMEOUT_MS,
+            maxBytes: PEAC_ISSUER_CONFIG_MAX_BYTES,
+            headers: { Accept: 'application/json' },
+          });
+    return result.ok ? result : null;
   } catch {
     return null;
   }
+}
+
+function isSuccessStatus(status: number): boolean {
+  return status >= 200 && status < 300;
 }
 
 async function probeIssuer(issuer: string): Promise<HealthResult> {
@@ -100,12 +116,12 @@ async function probeIssuer(issuer: string): Promise<HealthResult> {
   // Probe discovery: /.well-known/peac-issuer.json
   let jwksUri: string | undefined;
   const discoveryUrl = `${canonical}/.well-known/peac-issuer.json`;
-  const discoveryRes = await ssrfSafeFetch(discoveryUrl);
+  const discoveryRes = await probeFetch(discoveryUrl, 'issuer-config');
 
   if (discoveryRes) {
-    if (discoveryRes.ok) {
+    if (isSuccessStatus(discoveryRes.status)) {
       try {
-        const doc = (await discoveryRes.json()) as { jwks_uri?: string };
+        const doc = JSON.parse(discoveryRes.body) as { jwks_uri?: string };
         checks.discovery = 'ok';
         jwksUri = doc.jwks_uri;
       } catch {
@@ -118,13 +134,15 @@ async function probeIssuer(issuer: string): Promise<HealthResult> {
     checks.discovery = 'fail';
   }
 
-  // Probe JWKS if we have a URI (also SSRF-validated)
+  // Probe JWKS if we have a URI (same URL checks and vetted fetch)
   if (jwksUri) {
-    const jwksRes = await ssrfSafeFetch(jwksUri);
+    const jwksRes = await probeFetch(jwksUri, 'jwks');
     if (jwksRes) {
-      if (jwksRes.ok) {
+      if (isSuccessStatus(jwksRes.status)) {
         try {
-          const jwks = (await jwksRes.json()) as { keys?: Array<{ kty?: string; crv?: string }> };
+          const jwks = JSON.parse(jwksRes.body) as {
+            keys?: Array<{ kty?: string; crv?: string }>;
+          };
           checks.jwks = 'ok';
           checks.ed25519_keys = (jwks.keys ?? []).filter(
             (k) => k.kty === 'OKP' && k.crv === 'Ed25519'

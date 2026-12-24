@@ -98,6 +98,19 @@ if (result.valid) {
 }
 ```
 
+## Network Fetches
+
+`verifyLocal()` makes no network calls. The functions that do fetch (key resolution, pointer fetch, `ssrfSafeFetch`, and the discovery helpers `fetchIssuerConfig` and `fetchPolicyManifest`) go through `ssrfSafeFetch`, which applies these checks:
+
+- **URL:** HTTPS only. A URL whose port is on the WHATWG Fetch [bad-port list](https://fetch.spec.whatwg.org/#port-blocking) is refused before any name lookup, on every runtime.
+- **Resolved address (Node.js, Bun and Deno 2):** the host name is resolved once, every address in the answer must be a global unicast address, and the connection is made only to those addresses. Where the runtime's `fetch()` resolves the name (browsers, edge runtimes such as Cloudflare Workers and Vercel Edge, also when they expose Node.js compatibility, and Deno without `process.getBuiltinModule`), only the URL is checked, including IP-literal hosts. A Node.js process whose `navigator.userAgent` is set to `Cloudflare-Workers` is taken for Cloudflare Workers and gets only the URL check. An address under a network-specific NAT64 prefix (other than `64:ff9b::/96`) is treated as a global IPv6 address, even when it embeds a private IPv4 address.
+- **Redirects:** key resolution and pointer fetch follow none (`ssrfSafeFetch` follows redirects only when a caller passes `allowRedirects: true`; the default is `VERIFIER_NETWORK.allowRedirects`, which is `false`). The discovery helpers follow up to three redirects, as `docs/specs/PEAC-ISSUER.md` section 9.2 describes: every hop gets the same checks as the first request, https-to-http is refused, and `fetchIssuerConfig` still requires the config's `issuer` to be the requested issuer.
+- **Size and time:** a size cap and a deadline cover the whole response body. `fetchIssuerConfig` uses 64 KiB, 10,000 ms for the whole fetch (lookups, every redirect hop and the body) and 5,000 ms to establish each connection on Node.js, Bun and Deno 2; `fetchPolicyManifest` uses 256 KiB and 5,000 ms for the whole of each of its two fetches; key resolution uses 64 KiB and 5,000 ms per request and refuses a response whose HTTP status is not 2xx.
+
+On Deno 2, these fetches query the DNS resolver and then connect to the checked IP address, and Deno applies `--allow-net` to both. List the resolver's address and the issuers' IP addresses; host names alone are not enough.
+
+A refused discovery fetch throws an `Error` whose message names the reason, for example `private_ip`, `too_many_redirects`, `scheme_downgrade`, `response_too_large` or `timeout`. On Node.js these fetches connect directly to the checked addresses; they do not use `HTTP_PROXY` / `HTTPS_PROXY`, an undici global dispatcher, or a replaced `globalThis.fetch`. See [Resource limits](https://github.com/peacprotocol/peac/blob/main/docs/specs/RESOURCE-LIMITS.md) for how this compares with `@peac/jwks-cache` and `@peac/net-node`.
+
 ## Integrates With
 
 - `@peac/kernel` (Layer 0): Constants, types, and error codes

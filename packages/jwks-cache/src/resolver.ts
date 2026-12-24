@@ -13,6 +13,7 @@ import type {
 } from './types.js';
 import { ErrorCodes, JwksError } from './errors.js';
 import { validateUrl } from './security.js';
+import { fetchKeyDocument } from './fetch.js';
 import { InMemoryCache, buildCacheKey, parseCacheControlMaxAge } from './cache.js';
 
 const DEFAULT_TTL_SECONDS = 3600; // 1 hour
@@ -156,29 +157,19 @@ export async function resolveKey(
 
   for (const path of paths) {
     try {
-      // Validate URL for SSRF
+      // URL checks: scheme, localhost, IP literals, allowlist
       validateUrl(path.url, { isAllowedHost, allowLocalhost });
 
-      const result = await fetchWithTimeout(path.url, options.timeoutMs);
-
-      // Check response size
-      const contentLength = result.headers.get('content-length');
-      if (contentLength && parseInt(contentLength, 10) > options.maxResponseBytes) {
-        throw new JwksError(
-          ErrorCodes.JWKS_TOO_LARGE,
-          `Response too large: ${contentLength} bytes`
-        );
-      }
-
-      // Parse response
-      const text = await result.text();
-      if (text.length > options.maxResponseBytes) {
-        throw new JwksError(ErrorCodes.JWKS_TOO_LARGE, `Response too large: ${text.length} bytes`);
-      }
+      // Address, size and time limits apply to the whole fetch, body included
+      const result = await fetchKeyDocument(path.url, {
+        timeoutMs: options.timeoutMs,
+        maxResponseBytes: options.maxResponseBytes,
+        allowLocalhost,
+      });
 
       let data: unknown;
       try {
-        data = JSON.parse(text);
+        data = JSON.parse(result.body);
       } catch {
         throw new JwksError(ErrorCodes.JWKS_INVALID, 'Invalid JSON response');
       }
@@ -271,43 +262,6 @@ export async function resolveKey(
   }
 
   return null;
-}
-
-/**
- * Fetch with timeout.
- */
-async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      redirect: 'error', // No redirect following (fail-closed)
-      headers: {
-        Accept: 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      throw new JwksError(
-        ErrorCodes.JWKS_FETCH_FAILED,
-        `HTTP ${response.status}: ${response.statusText}`
-      );
-    }
-
-    return response;
-  } catch (error) {
-    if ((error as Error).name === 'AbortError') {
-      throw new JwksError(ErrorCodes.JWKS_TIMEOUT, `Fetch timeout after ${timeoutMs}ms`);
-    }
-    if (error instanceof JwksError) {
-      throw error;
-    }
-    throw new JwksError(ErrorCodes.JWKS_FETCH_FAILED, `Fetch failed: ${(error as Error).message}`);
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 /**

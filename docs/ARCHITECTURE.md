@@ -157,7 +157,7 @@ peac/
 │   ├── transport-grpc/     # Layer 4: gRPC carrier binding
 │   ├── net-node/           # Layer 4: SSRF-safe network utilities
 │   ├── http-signatures/    # Layer 4: RFC 9421 HTTP Message Signatures
-│   └── jwks-cache/         # Layer 4: Edge-safe JWKS fetch
+│   └── jwks-cache/         # Layer 4: JWKS key resolution and caching
 ├── apps/                   # Internal applications (not published)
 │   ├── api/                # Reference verifier (self-hostable, tenantless)
 │   └── sandbox-issuer/     # Sandbox receipt issuer
@@ -232,12 +232,12 @@ doctrine, see
 
 ### Infrastructure (Layer 4)
 
-| Package                 | Layer | Description                                                |
-| ----------------------- | ----- | ---------------------------------------------------------- |
-| `@peac/net-node`        | 4     | SSRF-safe network utilities with DNS pinning               |
-| `@peac/transport-grpc`  | 4     | gRPC carrier binding (metadata interceptor, status parity) |
-| `@peac/http-signatures` | 4     | RFC 9421 HTTP Message Signatures                           |
-| `@peac/jwks-cache`      | 4     | Edge-safe JWKS fetch with SSRF protection                  |
+| Package                 | Layer | Description                                                                                                            |
+| ----------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------- |
+| `@peac/net-node`        | 4     | SSRF-safe network utilities with DNS pinning                                                                           |
+| `@peac/transport-grpc`  | 4     | gRPC carrier binding (metadata interceptor, status parity)                                                             |
+| `@peac/http-signatures` | 4     | RFC 9421 HTTP Message Signatures                                                                                       |
+| `@peac/jwks-cache`      | 4     | JWKS key resolution and caching; key fetches check the URL, the resolved address (Node.js, Bun, Deno 2), size and time |
 
 ### Applications (Layer 5)
 
@@ -324,6 +324,8 @@ interface PaymentEvidence {
 Signature envelope: Ed25519 (RFC 8032) over JWS Compact Serialization (RFC 7515). Key discovery follows `/.well-known/peac-issuer.json` → `jwks_uri` → JWKS.
 
 Verification: parse JWS, resolve the issuer's JWKS via SSRF-safe fetch, verify the signature against the public key identified by `kid`, validate claims and kernel constraints, and evaluate extension-group structure.
+
+The issuer-configuration, JWKS and `peac.txt` fetches in `@peac/protocol` and `@peac/jwks-cache` are HTTPS only, refuse the ports on the WHATWG Fetch bad-port list, and apply a size cap and a deadline to the whole response. Key and pointer fetches follow no redirects; the `@peac/protocol` discovery helpers follow up to three, checking every hop like the first request and refusing https-to-http. On Node.js, Bun and Deno 2 these fetches also check every address the host name resolves to and connect only to those addresses; where the runtime's `fetch()` resolves the name (edge runtimes, browsers, Deno without the Node.js built-ins), only the URL is checked. [Resource limits](specs/RESOURCE-LIMITS.md#where-each-check-runs-informative) sets out which check runs where, including `@peac/net-node`.
 
 Full threat catalog, mitigations, and per-threat test links live in [Threat model](THREAT_MODEL.md). Cryptographic and JOSE-hardening detail lives in [Security considerations](specs/SECURITY-CONSIDERATIONS.md). Verifier modes, size limits, and error categories live in [Verifier security model](specs/VERIFIER-SECURITY-MODEL.md). Operational controls and supply-chain detail live in [Security operations](SECURITY-OPERATIONS.md) and [SECURITY.md](../SECURITY.md). The full index is [Trust artifacts](TRUST-ARTIFACTS.md).
 

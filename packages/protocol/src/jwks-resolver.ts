@@ -2,10 +2,10 @@
  * Shared JWKS Resolver
  *
  * Centralizes JWKS resolution for both verify.ts and verifier-core.ts:
- * 1. Fetch peac-issuer.json from issuer origin (SSRF-safe)
+ * 1. Fetch peac-issuer.json from issuer origin (SSRF-safe; a non-2xx status fails)
  * 2. Validate issuer config (schema, issuer match)
  * 3. Validate jwks_uri is HTTPS (protocol-level enforcement)
- * 4. Fetch JWKS from jwks_uri (SSRF-safe, 64KB cap)
+ * 4. Fetch JWKS from jwks_uri (SSRF-safe, 64KB cap; a non-2xx status fails)
  * 5. Validate JWKS shape; skip entries that are not Ed25519 public verification keys
  *
  * No fallback paths: peac-issuer.json with jwks_uri is the only
@@ -341,6 +341,11 @@ function canonicalizeIssuerOrigin(
 // SSRF Error Mapping
 // ---------------------------------------------------------------------------
 
+/** True for a 2xx HTTP status. */
+function isSuccessStatus(status: number): boolean {
+  return status >= 200 && status < 300;
+}
+
 /**
  * Map SSRFFetchError to kernel error code while preserving the original reason.
  * Returns both the kernel code and the original SSRF reason for diagnostic fidelity.
@@ -488,6 +493,15 @@ export async function resolveJWKS(
     };
   }
 
+  // Only a 2xx response carries the issuer config; never parse an error page
+  if (!isSuccessStatus(configResult.status)) {
+    return {
+      ok: false,
+      code: 'E_VERIFY_ISSUER_CONFIG_MISSING',
+      message: `Failed to fetch peac-issuer.json: HTTP ${configResult.status}`,
+    };
+  }
+
   // Step 3: Parse and validate issuer config
   let issuerConfig: ReturnType<typeof parseIssuerConfig>;
   try {
@@ -540,6 +554,15 @@ export async function resolveJWKS(
       message: `Failed to fetch JWKS from ${issuerConfig.jwks_uri}: ${jwksResult.message}`,
       reason: mapped.reason,
       blockedUrl: jwksResult.blockedUrl,
+    };
+  }
+
+  // Only a 2xx response carries the key set, whatever the body looks like
+  if (!isSuccessStatus(jwksResult.status)) {
+    return {
+      ok: false,
+      code: 'E_VERIFY_KEY_FETCH_FAILED',
+      message: `Failed to fetch JWKS from ${issuerConfig.jwks_uri}: HTTP ${jwksResult.status}`,
     };
   }
 

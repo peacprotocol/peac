@@ -24,10 +24,6 @@ services:
       # by default; this makes the posture explicit for operators who read
       # this file.
       PEAC_HOSTED_ISSUE: 'false'
-      # Leave unset to reject private / loopback / reserved network ranges in
-      # issuer discovery and JWKS fetches. Set to 'true' only for local
-      # development where the issuer you are verifying runs on loopback.
-      # PEAC_ALLOW_PRIVATE_NET: 'false'
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/health']
       interval: 30s
