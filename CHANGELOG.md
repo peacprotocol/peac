@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `@peac/protocol`: `issue()` and `issueWire02()` accept the optional `actor` and
+  `representation` claims of the record format and sign them into the record.
+  Both were dropped without an error before. A malformed value is refused before
+  signing with `IssueError`. Verification checks the shape of `actor`, not the
+  proof that its `proof_ref` points to. Records issued without the two options
+  are unchanged.
 - `@peac/cli`: the `peac` bin registers the `bundle` command (`create`, `verify`,
   `info`), and `peac --version` prints the installed package version instead of
   `0.0.0-unknown`. The pack-install smoke now runs the bin installed from the
