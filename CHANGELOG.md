@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.6] - 2026-12-24
+
+Interoperability and Verification Updates.
+
 ### Added
 
 - `@peac/adapter-x402`: `readSettlementOutcome()` reports whether a settlement
@@ -50,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@peac/net-node`: ports on the WHATWG Fetch bad-port list are refused before
   any name lookup, even when `allowPorts` lists them. The dangerous-port
   acknowledgement lifts this check; the HTTP client may still refuse such a port.
+- Dependencies: the lockfile moves `cross-spawn`, `fast-uri`, `hono` and
+  `@hono/node-server` to patched releases. Published manifests are unchanged.
 
 ### Fixed
 
@@ -130,6 +136,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@peac/jwks-cache`: lookups in progress and cached keys are matched by issuer
   origin and key id. With `allowStale`, an expired key is used only when no key
   set could be read, as documented.
+- Docs: corrections to the audit-trail, agent-action and x402 guides and their
+  samples.
 - Docs: the edge deployment guides name the settings the workers read
   (`UNSAFE_ALLOW_ANY_ISSUER` and the other `UNSAFE_*` overrides, `PMUSER_`
   variables on Akamai, lowercase store keys on Fastly), the reference API

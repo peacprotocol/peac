@@ -1,6 +1,6 @@
 {
   "name": "@peac/jwks-cache",
-  "version": "0.16.5",
+  "version": "0.16.6",
   "description": "JWKS key resolution and caching with URL checks and address, size and time limits on key fetches",
   "type": "module",
   "main": "dist/index.cjs",

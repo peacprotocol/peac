@@ -1,6 +1,6 @@
 {
   "name": "@peac/telemetry-otel",
-  "version": "0.16.5",
+  "version": "0.16.6",
   "private": true,
   "description": "OpenTelemetry adapter for PEAC telemetry",
   "keywords": [

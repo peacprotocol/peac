@@ -1,6 +1,6 @@
 {
   "name": "@peac/mappings-tap",
-  "version": "0.16.5",
+  "version": "0.16.6",
   "private": true,
   "description": "Visa Trusted Agent Protocol mapping to PEAC interaction evidence",
   "type": "module",
