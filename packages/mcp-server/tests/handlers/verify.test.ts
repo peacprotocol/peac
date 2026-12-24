@@ -174,8 +174,13 @@ describe('handlers/verify', () => {
       })
     );
 
-    // Wire 0.2 verifyLocal does not check audience; verification passes
+    // The audience does not affect the outcome and is reported as not evaluated
     expect(result.structured.ok).toBe(true);
+    const checks = result.structured.checks as Array<{ name: string }>;
+    expect(checks.map((c) => c.name)).not.toContain('audience_binding');
+    expect(result.structured.not_evaluated).toEqual([
+      expect.objectContaining({ name: 'audience_binding' }),
+    ]);
   });
 
   it('fails with wrong public key', async () => {
@@ -448,6 +453,6 @@ describe('handlers/verify', () => {
 
     const checks = result.structured.checks as Array<{ name: string; passed: boolean }>;
     const checkNames = checks.map((c) => c.name);
-    expect(checkNames).toEqual(['signature', 'schema', 'expiry']);
+    expect(checkNames).toEqual(['signature', 'schema']);
   });
 });

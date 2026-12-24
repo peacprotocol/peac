@@ -38,7 +38,6 @@ These are intentionally invalid rejection fixtures. They demonstrate that verifi
 
 | Record        | Why it is rejected                                  |
 | ------------- | --------------------------------------------------- |
-| `expired`     | Already expired.                                    |
 | `future-iat`  | Issuance time in the future (clock-skew violation). |
 | `missing-iss` | Missing the required issuer claim.                  |
 

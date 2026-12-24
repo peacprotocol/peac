@@ -27,7 +27,7 @@ peac verify <jws>
 peac verify receipt.jws --verbose
 ```
 
-Decodes the receipt, displays claims (issuer, audience, amount, payment rail), and verifies the cryptographic signature. Without `--public-key`, verification resolves the issuer's keys over the network via issuer discovery. Exit code 0 on success, 1 on failure.
+Decodes the receipt, displays its claims, and verifies the cryptographic signature. Without `--public-key`, verification resolves the issuer's keys over the network via issuer discovery, which needs an `https://` issuer. The claims are printed before the check; only the line `Signature valid!` with exit code 0 reports a passed verification. Exit code 1 on failure.
 
 ### Verify offline with a supplied public key
 

@@ -15,7 +15,7 @@ import {
   shadowObservationFromBoundedAcceptedOnly,
   type ShadowObservation,
 } from './_internal/shadow-observe.js';
-import type { JsonValue, EvidencePillar, PolicyBlock } from '@peac/kernel';
+import type { JsonValue, EvidencePillar, PolicyBlock, RepresentationFields } from '@peac/kernel';
 import { ZodError } from 'zod';
 import {
   PEACReceiptClaims,
@@ -43,6 +43,7 @@ import {
   isCanonicalIss,
   Wire02ClaimsSchema,
   type Wire02Claims,
+  type ActorBinding,
 } from '@peac/schema';
 import { hashReceipt, fireTelemetryHook, type TelemetryHook } from './telemetry.js';
 
@@ -473,6 +474,13 @@ export interface IssueWire02Options {
   pillars?: EvidencePillar[];
 
   /**
+   * Actor identity binding.
+   * Only the shape is validated, at issuance and by verifyLocal(); the proof
+   * that proof_ref points to is not evaluated.
+   */
+  actor?: ActorBinding;
+
+  /**
    * ISO 8601 / RFC 3339 timestamp when the interaction occurred.
    * Evidence kind only; rejected on challenge kind with E_OCCURRED_AT_ON_CHALLENGE.
    */
@@ -486,6 +494,12 @@ export interface IssueWire02Options {
    * digest must be 'sha256:<64 lowercase hex>' format (use computePolicyDigestJcs from @peac/protocol).
    */
   policy?: PolicyBlock;
+
+  /**
+   * Metadata about the content that was observed or served.
+   * content_hash must be 'sha256:<64 lowercase hex>'.
+   */
+  representation?: RepresentationFields;
 
   /** Extension groups (open; caller-provided, not validated here) */
   extensions?: Record<string, unknown>;
@@ -549,9 +563,11 @@ export async function issueWire02(options: IssueWire02Options): Promise<IssueRes
     jti,
     ...(options.sub !== undefined && { sub: options.sub }),
     ...(options.pillars !== undefined && { pillars: options.pillars }),
+    ...(options.actor !== undefined && { actor: options.actor }),
     ...(options.occurred_at !== undefined && { occurred_at: options.occurred_at }),
     ...(options.purpose_declared !== undefined && { purpose_declared: options.purpose_declared }),
     ...(options.policy !== undefined && { policy: options.policy }),
+    ...(options.representation !== undefined && { representation: options.representation }),
     ...(options.extensions !== undefined && { extensions: options.extensions }),
   };
 

@@ -24,6 +24,14 @@ import { formatOutput } from './utils.js';
 import { getVersion } from './lib/version.js';
 import { parsePublicKey } from './lib/public-key.js';
 import { readFileBufferSnapshot } from './lib/safe-file.js';
+import { verifyWithIssuerKeys } from './lib/issuer-verify.js';
+import {
+  claimLines,
+  isCurrentRecord,
+  legacyClaimLines,
+  legacySummaryLines,
+  printable,
+} from './lib/record-view.js';
 
 /** Upper bound for a public-key file (a JWK/JWKS is well under 1 KiB). */
 const MAX_PUBLIC_KEY_FILE_BYTES = 16_384;
@@ -121,7 +129,7 @@ program
           );
           process.exitCode = 0;
         } else {
-          console.log(`Verification failed: ${localResult.message}`);
+          console.log(`Verification failed: ${printable(localResult.message)}`);
           if (localResult.code) {
             console.log(`   Code: ${localResult.code}`);
           }
@@ -133,18 +141,31 @@ program
       console.log('Verifying PEAC receipt...\n');
 
       // First, decode to show receipt info
-      const { payload } = decode<PEACReceiptClaims>(jws);
+      const { header, payload } = decode<PEACReceiptClaims>(jws);
+
+      if (isCurrentRecord(header, payload)) {
+        console.log('Claims (unverified):');
+        console.log(claimLines(payload).join('\n'));
+        console.log();
+
+        console.log('Verifying signature...');
+        const verified = await verifyWithIssuerKeys(jws);
+        if (verified.ok) {
+          console.log('Signature valid!');
+          console.log(
+            '   Verified the record signature and structure with a key published by the issuer.'
+          );
+          process.exitCode = 0;
+        } else {
+          console.log(`Verification failed: ${verified.reason}`);
+          console.log(`   Details: ${printable(verified.details)}`);
+          process.exitCode = 1;
+        }
+        return;
+      }
 
       console.log('Receipt Information:');
-      console.log(`   Receipt ID: ${payload.rid}`);
-      console.log(`   Issuer:     ${payload.iss}`);
-      console.log(`   Audience:   ${payload.aud}`);
-      console.log(`   Amount:     ${payload.amt} ${payload.cur}`);
-      console.log(`   Payment:    ${payload.payment.rail} (${payload.payment.reference})`);
-      console.log(`   Issued:     ${new Date(payload.iat * 1000).toISOString()}`);
-      if (payload.exp) {
-        console.log(`   Expires:    ${new Date(payload.exp * 1000).toISOString()}`);
-      }
+      console.log(legacySummaryLines(payload).join('\n'));
       console.log();
 
       // Verify signature
@@ -163,12 +184,12 @@ program
       } else {
         console.log(`Verification failed: ${result.reason}`);
         if (result.details) {
-          console.log(`   Details: ${result.details}`);
+          console.log(`   Details: ${printable(result.details)}`);
         }
         process.exitCode = 1;
       }
     } catch (err) {
-      console.error('Error:', err instanceof Error ? err.message : String(err));
+      console.error('Error:', printable(err instanceof Error ? err.message : err));
       process.exitCode = 1;
     }
   });
@@ -257,43 +278,19 @@ program
         console.log('Header:');
         console.log(`   typ: ${header.typ}`);
         console.log(`   alg: ${header.alg}`);
-        console.log(`   kid: ${header.kid}`);
+        console.log(`   kid: ${printable(header.kid)}`);
         console.log();
 
         console.log('Claims:');
-        console.log(`   iss: ${payload.iss}`);
-        console.log(`   aud: ${payload.aud}`);
-        console.log(`   iat: ${payload.iat} (${new Date(payload.iat * 1000).toISOString()})`);
-        if (payload.exp) {
-          console.log(`   exp: ${payload.exp} (${new Date(payload.exp * 1000).toISOString()})`);
-        }
-        console.log(`   rid: ${payload.rid}`);
-        console.log(`   amt: ${payload.amt}`);
-        console.log(`   cur: ${payload.cur}`);
-        console.log();
-
-        console.log('Payment:');
-        console.log(`   rail:      ${payload.payment.rail}`);
-        console.log(`   reference: ${payload.payment.reference}`);
-        console.log(`   amount:    ${payload.payment.amount}`);
-        console.log(`   currency:  ${payload.payment.currency}`);
-
-        if (payload.subject) {
-          console.log();
-          console.log('Subject:');
-          console.log(`   uri: ${payload.subject.uri}`);
-        }
-
-        if (payload.ext) {
-          console.log();
-          console.log('Extensions:');
-          console.log(JSON.stringify(payload.ext, null, 2));
-        }
+        const lines = isCurrentRecord(header, payload)
+          ? claimLines(payload)
+          : legacyClaimLines(payload);
+        console.log(lines.join('\n'));
       }
 
       process.exitCode = 0;
     } catch (err) {
-      console.error('Error:', err instanceof Error ? err.message : String(err));
+      console.error('Error:', printable(err instanceof Error ? err.message : err));
       process.exitCode = 1;
     }
   });

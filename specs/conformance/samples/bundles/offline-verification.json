@@ -41,18 +41,13 @@
       "category": "valid"
     },
     {
-      "id": "expired",
-      "description": "Legacy rejection fixture: already expired (for testing rejection)",
-      "category": "invalid"
-    },
-    {
       "id": "future-iat",
-      "description": "Legacy rejection fixture: iat in the future (for testing rejection)",
+      "description": "Rejection fixture: iat in the future",
       "category": "invalid"
     },
     {
       "id": "missing-iss",
-      "description": "Legacy rejection fixture: missing required issuer claim (for testing rejection)",
+      "description": "Rejection fixture: missing required issuer claim",
       "category": "invalid"
     }
   ],

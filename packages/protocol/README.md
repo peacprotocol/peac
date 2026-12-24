@@ -41,6 +41,8 @@ const result = await issue({
 console.log(result.jws); // compact JWS string
 ```
 
+The optional `actor` and `representation` claims are options of the same name. `issue()` validates their shape before signing, and `verifyLocal()` validates it again. Neither evaluates the proof that `actor.proof_ref` points to.
+
 ### Verify a receipt locally
 
 ```typescript
