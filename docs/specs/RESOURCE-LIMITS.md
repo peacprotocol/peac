@@ -196,11 +196,16 @@ HTTP and loopback answers for `localhost` names only.
   `64:ff9b::/96` by the IPv4 address it embeds. An address under a
   network-specific NAT64 prefix that an operator configures is treated
   as a global IPv6 address, even when it embeds a private IPv4 address.
-- **Ports.** `@peac/protocol` and `@peac/jwks-cache` refuse a URL whose
-  port is on the WHATWG Fetch bad-port list
+- **Ports.** `@peac/protocol`, `@peac/jwks-cache` and `@peac/net-node`
+  refuse a URL whose port is on the WHATWG Fetch bad-port list
   ([Fetch Standard, port blocking](https://fetch.spec.whatwg.org/#port-blocking))
-  before any name lookup, on every runtime. `@peac/net-node` applies its
-  own port blocklist (`DANGEROUS_PORTS`), which is a different list.
+  before any name lookup, and again on every redirect hop a package
+  follows; `@peac/protocol` and `@peac/jwks-cache` do so on every runtime.
+  `@peac/net-node` also refuses the ports on its own `DANGEROUS_PORTS`
+  list. In `@peac/net-node`, listing a port from either list in
+  `allowPorts` is not enough; the dangerous-port acknowledgement lifts
+  both checks, but the built-in HTTP client still refuses the ports on
+  the bad-port list.
 - **Credentials.** `@peac/protocol` refuses a URL that contains a user
   name or password, as the first URL and as a redirect target, before any
   name lookup. `@peac/jwks-cache` uses only the origin of the issuer URL.

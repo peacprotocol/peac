@@ -43,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@peac/protocol`, `@peac/jwks-cache`: on Node.js, Bun and Deno 2, key and
   discovery fetches ask for an uncompressed response and cannot read one that is
   compressed anyway.
+- `@peac/net-node`: an `allowCidrs` entry needs the dangerous-range
+  acknowledgement when any address in its range is blocked by default, and an
+  IPv6 entry also needs it unless it is wholly inside global unicast space
+  (`2000::/3`).
+- `@peac/net-node`: ports on the WHATWG Fetch bad-port list are refused before
+  any name lookup, even when `allowPorts` lists them. The dangerous-port
+  acknowledgement lifts this check; the HTTP client may still refuse such a port.
 
 ### Fixed
 

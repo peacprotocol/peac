@@ -26,7 +26,8 @@ export interface SSRFPolicy {
   /**
    * Additional CIDR ranges to ALLOW (bypass blocking).
    * Use with extreme caution - only for trusted internal services.
-   * Requires ack_allow_dangerous_cidrs if ranges overlap with private/dangerous IPs.
+   * Requires ack_allow_dangerous_cidrs if ranges overlap with private/dangerous IPs,
+   * including any IPv6 range not wholly inside global unicast space (2000::/3).
    */
   allowCidrs?: string[];
 
