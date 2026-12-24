@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.16.6] - 2026-12-24
 
-Interoperability and Correctness Updates.
+Interoperability and Verification Updates.
 
 ### Added
 
