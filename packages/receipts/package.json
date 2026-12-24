@@ -1,6 +1,6 @@
 {
   "name": "@peac/receipts",
-  "version": "0.16.5",
+  "version": "0.16.6",
   "private": true,
   "description": "PEAC Protocol receipt builders, parsers, and validators with CBOR support",
   "type": "module",

@@ -19,7 +19,7 @@ truth.
 
 1. Provision your host to run:
    ```text
-   npx -y @peac/mcp-server@0.16.5 --transport http --trust-proxy loopback \
+   npx -y @peac/mcp-server@0.16.6 --transport http --trust-proxy loopback \
      --issuer-key env:PEAC_ISSUER_KEY \
      --issuer-id https://your-service.example.com
    ```

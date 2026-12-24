@@ -36,7 +36,7 @@ kept in the loop and the disclosure calendar is coordinated.
 ## Supported versions
 
 Security fixes ship in a new release of the latest release line, currently
-`v0.16.x` (latest release `v0.16.5`). Earlier release lines do not receive
+`v0.16.x` (latest release `v0.16.6`). Earlier release lines do not receive
 fixes; upgrade to the latest release.
 
 See [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for runtime and
