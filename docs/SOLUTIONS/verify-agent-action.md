@@ -80,7 +80,7 @@ Prerequisites: Node 22+, pnpm 8+. No external service required.
 ## Privacy and security notes
 
 - Fixture data is synthetic. Real records will carry caller-controlled identifiers; treat them as PII unless your operator policy says otherwise.
-- The opaque-reference grammar rejects `@`-containing values and free text, which keeps email addresses, raw human names, and inline payloads off the wire by construction.
+- The opaque-reference grammar rejects values that contain `@` or whitespace or that lack a recognized prefix, which keeps plain email addresses and text with spaces out of the `*_ref` fields. `validateAgentAction` enforces it, together with the forbidden keys below; `issue()` and `verifyLocal()` do not call that validator. Call it before you issue a record, as the example does, and on the extension of each record you receive.
 - The 20 forbidden top-level keys (prompt, message, messages, body, input, output, result, response, completion, stdout, stderr, env, secret, token, api_key, private_key, credential, model_output, tool_input, tool_output) keep raw agent content out of the record. If your operator needs a content reference, store the content elsewhere and emit a `policy_ref` or `parent_ref` opaque reference.
 - The example issues records with a fresh ephemeral key each run. In production, the issuer's public key is the audit anchor; treat it like any other long-lived signing key.
 

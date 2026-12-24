@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `@peac/protocol`: `issue()` and `issueWire02()` accept the optional `actor` and
+  `representation` claims of the record format and sign them into the record.
+  Both were dropped without an error before. A malformed value is refused before
+  signing with `IssueError`. Verification checks the shape of `actor`, not the
+  proof that its `proof_ref` points to. Records issued without the two options
+  are unchanged.
 - `@peac/cli`: the `peac` bin registers the `bundle` command (`create`, `verify`,
   `info`), and `peac --version` prints the installed package version instead of
   `0.0.0-unknown`. The pack-install smoke now runs the bin installed from the
@@ -38,6 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `extensions["offer-receipt"].info.receipt`. The raw header value is unchanged.
   When both headers are present, `extractReceiptFromHeaders()` reads
   `PAYMENT-RESPONSE` first, as the other readers in the package do.
+- `@peac/mcp-server`: `peac_verify` reports a check only for a verification
+  stage that ran. `expiry` and `audience_binding` are no longer reported as
+  passed, because Wire 0.2 records have no expiry and no audience claim. A format
+  error no longer carries a passed `signature` entry, and it is reported under
+  its error code instead of `schema` when the claims were not validated. When
+  `audience` is supplied, the text and the new optional output field
+  `not_evaluated` state that it was not evaluated. The overall result and the
+  error codes are unchanged.
 
 ### Added
 
