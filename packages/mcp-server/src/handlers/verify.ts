@@ -5,6 +5,10 @@
  *
  * Append-only check name registry (stable contract):
  *   signature, schema, expiry, issuer_binding, audience_binding
+ *
+ * A check is reported only for a stage that ran. Wire 0.2 records have no
+ * expiry and no audience claim, so expiry and audience_binding are not
+ * reported as checks; a supplied audience is listed in not_evaluated.
  */
 
 import { verifyLocal } from '@peac/protocol';
@@ -13,6 +17,11 @@ import type { HandlerParams, HandlerResult } from './types.js';
 import type { VerifyInput } from '../schemas/verify.js';
 import { resolveKeyByKid } from '../infra/jwks-loader.js';
 import { checkJwsSize, checkToolEnabled, truncateResponse } from './guards.js';
+
+const AUDIENCE_NOT_EVALUATED = {
+  name: 'audience_binding',
+  reason: 'the supported record format (Wire 0.2) has no audience claim',
+};
 
 function resolvePublicKey(params: HandlerParams<VerifyInput>): {
   publicKey: Uint8Array;
@@ -129,6 +138,14 @@ export async function handleVerify(params: HandlerParams<VerifyInput>): Promise<
   const sizeResult = checkJwsSize(input.jws, policy);
   if (sizeResult) return sizeResult;
 
+  const audienceSupplied = input.audience !== undefined;
+  const notEvaluatedText = audienceSupplied
+    ? ` [not evaluated: ${AUDIENCE_NOT_EVALUATED.name} (${AUDIENCE_NOT_EVALUATED.reason})]`
+    : '';
+  const notEvaluatedField = audienceSupplied
+    ? { not_evaluated: [{ ...AUDIENCE_NOT_EVALUATED }] }
+    : {};
+
   let publicKey: Uint8Array;
   let keySource: string;
   try {
@@ -139,12 +156,13 @@ export async function handleVerify(params: HandlerParams<VerifyInput>): Promise<
     const code =
       ((err as Record<string, unknown>).errorCode as string | undefined) ?? 'E_MCP_KEY_RESOLUTION';
     return {
-      text: `Verification failed: ${err instanceof Error ? err.message : String(err)}`,
+      text: `Verification failed: ${err instanceof Error ? err.message : String(err)}${notEvaluatedText}`,
       structured: {
         ok: false,
         code,
         message: err instanceof Error ? err.message : String(err),
         checks: [],
+        ...notEvaluatedField,
       },
       isError: true,
     };
@@ -152,21 +170,16 @@ export async function handleVerify(params: HandlerParams<VerifyInput>): Promise<
 
   const result = await verifyLocal(input.jws, publicKey, {
     issuer: input.issuer,
-    audience: input.audience,
   });
 
   if (result.valid) {
     const checks = [
       { name: 'signature', passed: true },
       { name: 'schema', passed: true },
-      { name: 'expiry', passed: true },
     ];
 
     if (input.issuer) {
       checks.push({ name: 'issuer_binding', passed: true });
-    }
-    if (input.audience) {
-      checks.push({ name: 'audience_binding', passed: true });
     }
 
     const claims = result.claims as Record<string, unknown>;
@@ -181,7 +194,7 @@ export async function handleVerify(params: HandlerParams<VerifyInput>): Promise<
     };
 
     const tr = truncateResponse(
-      `Verification PASSED (${result.variant} receipt, kind=${claims.kind ?? 'unknown'}, kid=${result.kid})`,
+      `Verification PASSED (${result.variant} receipt, kind=${claims.kind ?? 'unknown'}, kid=${result.kid})${notEvaluatedText}`,
       policy
     );
     return {
@@ -190,6 +203,7 @@ export async function handleVerify(params: HandlerParams<VerifyInput>): Promise<
         ok: true,
         variant: result.variant,
         checks,
+        ...notEvaluatedField,
         claimsSummary,
         keySource,
         ...(tr.truncated
@@ -209,27 +223,20 @@ export async function handleVerify(params: HandlerParams<VerifyInput>): Promise<
   const checks: Array<{ name: string; passed: boolean; message?: string }> = [];
   if (result.code === 'E_INVALID_SIGNATURE') {
     checks.push({ name: 'signature', passed: false, message: result.message });
-  } else if (result.code === 'E_INVALID_FORMAT') {
-    checks.push({ name: 'signature', passed: true });
+  } else if (result.code === 'E_INVALID_FORMAT' && result.details?.parse_code !== undefined) {
+    // A format error can precede the signature and schema stages. parse_code is
+    // set only by the schema stage.
     checks.push({ name: 'schema', passed: false, message: result.message });
-  } else if (result.code === 'E_EXPIRED') {
-    checks.push({ name: 'signature', passed: true });
-    checks.push({ name: 'schema', passed: true });
-    checks.push({ name: 'expiry', passed: false, message: result.message });
   } else if (result.code === 'E_INVALID_ISSUER') {
     checks.push({ name: 'signature', passed: true });
     checks.push({ name: 'schema', passed: true });
     checks.push({ name: 'issuer_binding', passed: false, message: result.message });
-  } else if (result.code === 'E_INVALID_AUDIENCE') {
-    checks.push({ name: 'signature', passed: true });
-    checks.push({ name: 'schema', passed: true });
-    checks.push({ name: 'audience_binding', passed: false, message: result.message });
   } else {
     checks.push({ name: result.code, passed: false, message: result.message });
   }
 
   const trFail = truncateResponse(
-    `Verification FAILED: ${result.code} -- ${result.message}`,
+    `Verification FAILED: ${result.code} -- ${result.message}${notEvaluatedText}`,
     policy
   );
   return {
@@ -239,6 +246,7 @@ export async function handleVerify(params: HandlerParams<VerifyInput>): Promise<
       code: result.code,
       message: result.message,
       checks,
+      ...notEvaluatedField,
       keySource,
       ...(trFail.truncated
         ? {
